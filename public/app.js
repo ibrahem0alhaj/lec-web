@@ -13,7 +13,6 @@ const translations = {
   instructorLogin: 'دخول المُدرّس',
   studentIntro: 'سجّل الدخول برقم الطالب وكلمة المرور اللذين زوّدك بهما المُدرّس.',
   adminIntro: 'سجّل الدخول لرفع المحاضرات وإدارة اشتراكات المواد.',
-  studentNote: 'يفعّل المُدرّس اشتراكك بعد الدفع.',
   adminNote: 'هذه الصفحة مخصصة لحساب المُدرّس.',
   library: 'مكتبة المحاضرات', noSubscriptions: 'لم يُفعّل المُدرّس اشتراكك في أي مادة بعد.', noAssignedSubjects: 'لا توجد مواد معيّنة.',
   subjects: 'المواد', studentSubjects: 'المواد المشترك بها', selectSubject: 'اختر مادة',
@@ -181,7 +180,7 @@ function authTemplate() {
           <button type="submit" class="primary">${word('signIn')}</button>
         </form>
         ${admin ? '' : `<a class="secondary login-prices" href="/prices">${word('pricing')}</a>`}
-        <p class="auth-note"><span class="lock" aria-hidden="true"></span>${word(admin ? 'adminNote' : 'studentNote')}</p>
+        ${admin ? `<p class="auth-note"><span class="lock" aria-hidden="true"></span>${word('adminNote')}</p>` : ''}
       </section>
     </div>`
 }
