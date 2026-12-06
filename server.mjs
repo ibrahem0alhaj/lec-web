@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { createReadStream, mkdirSync, realpathSync } from 'node:fs';
-import { open, realpath, rename, stat, unlink } from 'node:fs/promises';
+import { open, realpath, rename, stat, statfs, unlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
 import { extname, resolve, sep } from 'node:path';
@@ -18,6 +18,10 @@ const publicDir = resolve(root, 'public');
 const publicRoot = realpathSync(publicDir);
 const origin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN).origin : null;
 const secureCookie = process.env.COOKIE_SECURE === '1' || origin?.startsWith('https://');
+const ownerLoginPath = process.env.OWNER_LOGIN_PATH || '';
+if (ownerLoginPath && !/^\/control-[a-f0-9]{48}$/.test(ownerLoginPath)) {
+  throw new Error('OWNER_LOGIN_PATH must be /control- followed by 48 lowercase hexadecimal characters.');
+}
 const trustedProxyIps = new Set((process.env.TRUSTED_PROXY_IPS || '').split(',').map(ip => ip.trim()).filter(Boolean));
 const deviceAlertThreshold = 4;
 const deviceCookieSeconds = 400 * 24 * 60 * 60;
@@ -193,6 +197,10 @@ if (!db.prepare('PRAGMA table_info(users)').all().some(column => column.name ===
   }
 }
 
+if (!db.prepare('PRAGMA table_info(users)').all().some(column => column.name === 'is_owner')) {
+  db.exec('ALTER TABLE users ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0 CHECK(is_owner IN (0, 1))');
+}
+
 function generateStudentId() {
   const inUse = db.prepare('SELECT 1 FROM users WHERE username = ?');
   let id;
@@ -252,7 +260,9 @@ if (adminLoginProvided) {
   const username = configuredAdmin ? normalizeUsername(configuredAdmin)
     : existing?.username ?? chooseInstructorUsername(legacyAdminEmail.split('@')[0]);
   if (!usernamePattern.test(username)) throw new Error('ADMIN_USERNAME must contain 3–40 letters, digits, dots, dashes or underscores.');
-  if (existing?.role === 'student') throw new Error('The configured instructor username belongs to a student.');
+  if (existing && (existing.role !== 'admin' || existing.is_owner)) {
+    throw new Error('The configured instructor username belongs to another account.');
+  }
   if (!existing) {
     db.prepare(`
       INSERT INTO users (email, username, display_name, role, password, created_at)
@@ -261,6 +271,33 @@ if (adminLoginProvided) {
       await hashPassword(adminPassword), new Date().toISOString());
   } else if (!(await verifyPassword(adminPassword, existing.password))) {
     const password = await hashPassword(adminPassword);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('UPDATE users SET password = ? WHERE email = ?').run(password, existing.email);
+      db.prepare('DELETE FROM sessions WHERE email = ?').run(existing.email);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+}
+const ownerUsername = normalizeUsername(process.env.OWNER_USERNAME);
+const ownerPassword = process.env.OWNER_PASSWORD;
+if (process.env.OWNER_USERNAME || ownerPassword) {
+  if (!ownerLoginPath || !usernamePattern.test(ownerUsername) || !ownerPassword) {
+    throw new Error('Set OWNER_LOGIN_PATH, OWNER_USERNAME and OWNER_PASSWORD to initialize the owner.');
+  }
+  validateNewPassword(ownerPassword);
+  const existing = db.prepare('SELECT * FROM users WHERE username = ?').get(ownerUsername);
+  if (existing && !existing.is_owner) throw new Error('The owner username belongs to another account.');
+  if (!existing) {
+    db.prepare(`
+      INSERT INTO users (email, username, display_name, role, password, created_at, is_owner)
+      VALUES (?, ?, ?, 'admin', ?, ?, 1)
+    `).run(randomUUID(), ownerUsername, ownerUsername, await hashPassword(ownerPassword), new Date().toISOString());
+  } else if (!(await verifyPassword(ownerPassword, existing.password))) {
+    const password = await hashPassword(ownerPassword);
     db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare('UPDATE users SET password = ? WHERE email = ?').run(password, existing.email);
@@ -370,6 +407,7 @@ function publicUser(user) {
     username: user.username,
     name: user.display_name,
     role: user.role,
+    owner: user.is_owner === 1,
     subjects: user.role === 'student' ? subjects.forStudent.all(user.email, 0).map(publicSubject) : [],
   };
 }
@@ -382,6 +420,12 @@ function requireUser(session, role) {
   if (role && session.role !== role) {
     throw new HttpError(403, 'FORBIDDEN', 'هذا الإجراء مخصص للمُدرّس.');
   }
+  return session;
+}
+
+function requireOwner(session) {
+  requireUser(session, 'admin');
+  if (!session.is_owner) throw new HttpError(403, 'FORBIDDEN', 'هذا الإجراء مخصص لمالك الموقع.');
   return session;
 }
 
@@ -471,7 +515,7 @@ async function readJson(req) {
   return body;
 }
 
-async function signIn(req, res) {
+async function signIn(req, res, ownerSignIn = false) {
   checkOrigin(req);
   const ip = clientIp(req);
   limitLogin('ip:' + (ip || req.socket.remoteAddress), 120, 60_000);
@@ -487,7 +531,7 @@ async function signIn(req, res) {
   const accountLimitKey = 'username:' + username + (knownBrowser ? ':registered' : '');
   limitLogin(accountLimitKey, 8, 5 * 60_000);
   const passwordOk = await verifyPassword(body.password, user?.password ?? dummyPassword);
-  if (!user || !passwordOk || user.role !== body.role) {
+  if (!user || !passwordOk || user.role !== body.role || Boolean(user.is_owner) !== ownerSignIn) {
     throw new HttpError(401, 'INVALID_LOGIN', 'اسم المستخدم أو كلمة المرور غير صحيحة.');
   }
 
@@ -934,11 +978,86 @@ const publicTypes = {
   '.woff2': 'font/woff2',
 };
 
+async function ownerOverview(req, res) {
+  const disk = await statfs(dataDir);
+  requireOwner(getSession(req));
+  const totals = db.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM users WHERE role = 'student') AS students,
+      (SELECT COUNT(*) FROM users WHERE role = 'student' AND active = 1) AS activeStudents,
+      (SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_owner = 0) AS instructors,
+      (SELECT COUNT(*) FROM subjects WHERE active = 1) AS visibleSubjects,
+      (SELECT COUNT(*) FROM subjects) AS subjects,
+      (SELECT COUNT(*) FROM subject_prices) AS pricedSubjects,
+      (SELECT COUNT(*) FROM student_subjects) AS assignments,
+      (SELECT COUNT(*) FROM lectures) AS lectures,
+      (SELECT COALESCE(SUM(size), 0) FROM lectures) AS videoBytes,
+      (SELECT COUNT(*) FROM student_devices WHERE blocked_attempts >= ?) AS flaggedStudents
+  `).get(deviceAlertThreshold);
+  const { page_count } = db.prepare('PRAGMA page_count').get();
+  const { page_size } = db.prepare('PRAGMA page_size').get();
+  return json(res, 200, {
+    ...totals,
+    databaseBytes: page_count * page_size,
+    diskTotalBytes: disk.blocks * disk.bsize,
+    diskAvailableBytes: disk.bavail * disk.bsize,
+  });
+}
+
+function publicInstructor(row) {
+  return { username: row.username, name: row.display_name, active: hasAccess(row), createdAt: row.created_at };
+}
+
+async function manageInstructors(req, res) {
+  const body = await readJson(req);
+  const username = normalizeUsername(body.username);
+  if (!usernamePattern.test(username)) {
+    throw new HttpError(400, 'INVALID_USERNAME', 'استخدم من ٣ إلى ٤٠ حرفًا لاتينيًا أو رقمًا.');
+  }
+  if (req.method === 'POST') {
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name || name.length > 120) badInput('أدخل اسم المُدرّس.');
+    validateNewPassword(body.password);
+    const hash = await hashPassword(body.password);
+    requireOwner(getSession(req));
+    const instructor = db.prepare(`
+      INSERT INTO users (email, username, display_name, role, password, created_at)
+      VALUES (?, ?, ?, 'admin', ?, ?) ON CONFLICT(username) DO NOTHING RETURNING *
+    `).get(randomUUID(), username, name, hash, new Date().toISOString());
+    if (!instructor) throw new HttpError(409, 'USERNAME_IN_USE', 'اسم المستخدم مستخدم بالفعل.');
+    return json(res, 201, { instructor: publicInstructor(instructor) });
+  }
+  let hash;
+  if (req.method === 'PATCH' && body.password !== undefined) {
+    validateNewPassword(body.password);
+    hash = await hashPassword(body.password);
+  } else if (req.method === 'PATCH' && typeof body.active !== 'boolean') {
+    badInput('حدّد حالة حساب المُدرّس.');
+  }
+  requireOwner(getSession(req));
+  const instructor = db.prepare(`
+    SELECT * FROM users WHERE username = ? AND role = 'admin' AND is_owner = 0
+  `).get(username);
+  if (!instructor) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على حساب المُدرّس.');
+  if (req.method === 'DELETE') {
+    db.prepare('DELETE FROM users WHERE email = ?').run(instructor.email);
+  } else if (hash) {
+    db.prepare('UPDATE users SET password = ? WHERE email = ?').run(hash, instructor.email);
+  } else {
+    db.prepare('UPDATE users SET active = ? WHERE email = ?').run(Number(body.active), instructor.email);
+  }
+  revokeSessions(instructor.email);
+  loginAttempts.delete('username:' + username);
+  res.writeHead(204).end();
+}
+
 async function servePublic(req, res, pathname) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'طريقة الطلب غير مسموح بها.');
   }
-  const entry = /^\/(?:student\/?|admin\/?|instructor\/?|prices\/?|login\/?|dashboard\/?)?$/.test(pathname);
+  const ownerPage = ownerLoginPath && (pathname === ownerLoginPath || pathname === ownerLoginPath + '/');
+  if (ownerPage) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  const entry = ownerPage || /^\/(?:student\/?|admin\/?|instructor\/?|prices\/?|login\/?|dashboard\/?)?$/.test(pathname);
   let target;
   try {
     target = resolve(publicDir, entry ? 'index.html' : '.' + decodeURIComponent(pathname));
@@ -972,6 +1091,9 @@ async function route(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const { pathname, searchParams } = url;
   const method = req.method;
+  if (ownerLoginPath && method === 'POST' && pathname === ownerLoginPath + '/login') {
+    return signIn(req, res, true);
+  }
   if (!pathname.startsWith('/api/')) return servePublic(req, res, pathname);
   if (method === 'POST' && pathname === '/api/login') return signIn(req, res);
 
@@ -997,6 +1119,24 @@ async function route(req, res) {
     res.setHeader('Set-Cookie', privateCookie('lec_session', '', 0));
     res.writeHead(204).end();
     return;
+  }
+  if (method === 'GET' && pathname === '/api/owner/overview') {
+    requireOwner(session);
+    return ownerOverview(req, res);
+  }
+  if (pathname === '/api/owner/instructors') {
+    requireOwner(session);
+    if (method === 'GET') {
+      const instructors = db.prepare(`
+        SELECT username, display_name, active, created_at FROM users
+        WHERE role = 'admin' AND is_owner = 0 ORDER BY created_at DESC, username
+      `).all();
+      return json(res, 200, { instructors: instructors.map(publicInstructor) });
+    }
+    if (['POST', 'PATCH', 'DELETE'].includes(method)) {
+      requireCsrf(req, session);
+      return manageInstructors(req, res);
+    }
   }
   if (pathname === '/api/subjects') {
     requireUser(session, 'admin');

@@ -18,6 +18,8 @@ test('student lectures and video ranges require a subscription to their subject'
   await new Promise((resolve) => freePort.close(resolve));
 
   const adminUsername = 'teacher';
+  const ownerPath = '/control-' + 'a'.repeat(48);
+  const ownerPassword = 'testing-owner-password';
   const adminPassword = 'test-instructor-password';
   const server = spawn(process.execPath, ['server.mjs'], {
     cwd: new URL('../', import.meta.url),
@@ -31,6 +33,9 @@ test('student lectures and video ranges require a subscription to their subject'
       TRUSTED_PROXY_IPS: '127.0.0.1',
       ADMIN_USERNAME: adminUsername,
       ADMIN_PASSWORD: adminPassword,
+      OWNER_LOGIN_PATH: ownerPath,
+      OWNER_USERNAME: 'site-owner',
+      OWNER_PASSWORD: ownerPassword,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -74,6 +79,39 @@ test('student lectures and video ranges require a subscription to their subject'
   };
 
   const instructor = await login(adminUsername, adminPassword, 'admin');
+  const ownerLogin = (path, username, password) => get(path, {
+    method: 'POST', headers: json, body: JSON.stringify({ username, password, role: 'admin' }),
+  });
+  assert.equal((await get('/control-' + 'b'.repeat(48))).status, 404);
+  assert.equal((await get(ownerPath)).headers.get('x-robots-tag'), 'noindex, nofollow');
+  assert.equal((await get('/api/owner/overview')).status, 401);
+  assert.equal((await get('/api/owner/overview', { headers: instructor })).status, 403);
+  assert.equal((await ownerLogin(ownerPath + '/login', adminUsername, adminPassword)).status, 401);
+  assert.equal((await ownerLogin('/api/login', 'site-owner', ownerPassword)).status, 401);
+  const ownerResponse = await ownerLogin(ownerPath + '/login', 'site-owner', ownerPassword);
+  assert.equal(ownerResponse.status, 200);
+  const ownerSession = await ownerResponse.json();
+  assert.equal(ownerSession.user.owner, true);
+  const owner = {
+    Cookie: ownerResponse.headers.getSetCookie()[0].split(';')[0],
+    'X-CSRF-Token': ownerSession.csrfToken,
+  };
+  const editInstructor = (method, data) => get('/api/owner/instructors', {
+    method, headers: { ...owner, ...json }, body: JSON.stringify(data),
+  });
+  const helperPassword = 'test-helper-password';
+  const helper = await editInstructor('POST', { name: 'مُدرّس تجريبي', username: 'helper', password: helperPassword });
+  assert.equal(helper.status, 201);
+  assert.equal((await ownerLogin('/api/login', 'helper', helperPassword)).status, 200);
+  assert.equal((await editInstructor('PATCH', { username: 'helper', active: false })).status, 204);
+  assert.equal((await ownerLogin('/api/login', 'helper', helperPassword)).status, 403);
+  assert.equal((await editInstructor('DELETE', { username: 'site-owner' })).status, 404);
+  assert.equal((await editInstructor('DELETE', { username: 'helper' })).status, 204);
+  const overview = await (await get('/api/owner/overview', { headers: owner })).json();
+  assert.equal(overview.instructors, 1);
+  assert.equal(overview.students, 0);
+  assert.ok(overview.diskTotalBytes > 0);
+  assert.ok(overview.databaseBytes > 0);
   const prices = { firstMidterm: '75', secondMidterm: '90.25', final: '125.50' };
   const createSubject = async (name) => {
     const response = await get('/api/subjects', {

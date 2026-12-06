@@ -20,6 +20,7 @@ services:
       DATA_DIR: /var/lib/lec-web
       PUBLIC_ORIGIN: https://${DOMAIN:?Set DOMAIN to the site's hostname}
       TRUSTED_PROXY_IPS: 127.0.0.1
+      OWNER_LOGIN_PATH: ${OWNER_LOGIN_PATH:-}
     volumes:
       - lectures:/var/lib/lec-web
 

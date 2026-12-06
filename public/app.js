@@ -10,6 +10,21 @@ const translations = {
   newestFirst: 'الأحدث أولًا', oldestFirst: 'الأقدم أولًا', noMatchingStudents: 'لا توجد حسابات تطابق التصفية.',
   password: 'كلمة المرور', passwordHint: 'أدخل كلمة المرور',
   show: 'إظهار', hide: 'إخفاء', signIn: 'تسجيل الدخول', signingIn: 'جارٍ تسجيل الدخول…',
+  ownerLogin: 'دخول مالك الموقع', ownerIntro: 'سجّل الدخول لإدارة الموقع ومراجعة التخزين والحسابات.',
+  ownerWorkspace: 'لوحة إدارة الموقع', overview: 'نظرة عامة', instructors: 'المُدرّسون',
+  totalStudents: 'إجمالي الطلاب', activeStudents: 'الطلاب النشطون', visibleSubjects: 'المواد الظاهرة',
+  pricedSubjects: 'مواد بأسعار منشورة أو محفوظة', assignments: 'اشتراكات المواد',
+  flaggedStudents: 'طلاب لديهم تنبيهات', storage: 'التخزين', videoStorage: 'حجم المحاضرات',
+  databaseStorage: 'حجم قاعدة البيانات', diskAvailable: 'المساحة المتاحة', diskTotal: 'سعة القرص',
+  refreshOverview: 'تحديث البيانات',
+  addInstructor: 'إضافة مُدرّس', instructorName: 'اسم المُدرّس', instructorAdded: 'تمت إضافة حساب المُدرّس.',
+  instructorPasswordHint: '١٢ حرفًا على الأقل.', instructorPasswordSaved: 'تم تغيير كلمة المرور وتسجيل خروج المُدرّس.',
+  disableInstructor: 'تعطيل', enableInstructor: 'تفعيل', instructorStatusSaved: 'تم تحديث حالة حساب المُدرّس.',
+  deleteInstructor: 'حذف الحساب', instructorDeleted: 'تم حذف حساب المُدرّس.',
+  deleteInstructorConfirm: 'هل تريد حذف حساب «{username}» نهائيًا؟ ستبقى المحاضرات المنشورة.',
+  noInstructors: 'لم تُضف حسابات مُدرّسين بعد.',
+  invalidUsername: 'استخدم من ٣ إلى ٤٠ حرفًا لاتينيًا أو رقمًا.',
+  usernameInUse: 'اسم المستخدم مستخدم بالفعل.',
   instructorLogin: 'دخول المُدرّس',
   studentIntro: 'سجّل الدخول برقم الطالب وكلمة المرور اللذين زوّدك بهما المُدرّس.',
   adminIntro: 'سجّل الدخول لرفع المحاضرات وإدارة اشتراكات المواد.',
@@ -77,6 +92,8 @@ const translations = {
 
 const errorKeys = {
   INVALID_LOGIN: 'invalidLogin',
+  INVALID_USERNAME: 'invalidUsername',
+  USERNAME_IN_USE: 'usernameInUse',
   INVALID_PRICE: 'invalidPrice',
   INVALID_SUBJECT: 'invalidSubject',
   SUBJECT_EXISTS: 'subjectExists',
@@ -89,10 +106,16 @@ const errorKeys = {
   UNSUPPORTED_TYPE: 'wrongType'
 }
 
+const ownerPath = /^\/control-[a-f0-9]{48}\/?$/.test(location.pathname)
+  ? location.pathname.replace(/\/$/, '') : null
+
 const state = {
-  role: /^\/(?:admin|instructor)\/?$/.test(location.pathname) ? 'admin' : 'student',
+  role: ownerPath || /^\/(?:admin|instructor)\/?$/.test(location.pathname) ? 'admin' : 'student',
   session: null,
-  tab: 'lectures',
+  tab: ownerPath ? 'overview' : 'lectures',
+  overview: null,
+  instructors: [],
+  editingInstructor: null,
   lectures: [],
   students: [],
   deviceAlerts: [],
@@ -161,11 +184,13 @@ function renderShell() {
 
 function authTemplate() {
   const admin = state.role === 'admin'
+  const heading = ownerPath ? 'ownerLogin' : admin ? 'instructorLogin' : 'signIn'
+  const intro = ownerPath ? 'ownerIntro' : admin ? 'adminIntro' : 'studentIntro'
   return `
     <div class="auth">
       <section class="auth-content" aria-labelledby="login-heading">
-        <h1 id="login-heading">${word(admin ? 'instructorLogin' : 'signIn')}</h1>
-        <p class="intro">${word(admin ? 'adminIntro' : 'studentIntro')}</p>
+        <h1 id="login-heading">${word(heading)}</h1>
+        <p class="intro">${word(intro)}</p>
         <form id="login-form">
           <label class="field">
             ${word(admin ? 'username' : 'studentId')}
@@ -182,7 +207,7 @@ function authTemplate() {
           <button type="submit" class="primary">${word('signIn')}</button>
         </form>
         ${admin ? '' : `<a class="secondary login-prices" href="/prices">${word('pricing')}</a>`}
-        ${admin ? `<p class="auth-note"><span class="lock" aria-hidden="true"></span>${word('adminNote')}</p>` : ''}
+        ${admin && !ownerPath ? `<p class="auth-note"><span class="lock" aria-hidden="true"></span>${word('adminNote')}</p>` : ''}
       </section>
     </div>`
 }
@@ -503,22 +528,120 @@ function dialogTemplate() {
     </dialog>`
 }
 
+function formatBytes(size) {
+  const units = ['بايت', 'ك.ب', 'م.ب', 'ج.ب', 'ت.ب']
+  let index = 0
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024
+    index++
+  }
+  return decimalNumber.format(size) + ' ' + units[index]
+}
+
+const decimalNumber = new Intl.NumberFormat('ar-SA', { maximumFractionDigits: 1 })
+
+function ownerOverview() {
+  const overview = state.overview
+  const counts = [
+    ['totalStudents', overview.students], ['activeStudents', overview.activeStudents],
+    ['instructors', overview.instructors], ['lectures', overview.lectures],
+    ['subjects', overview.subjects], ['visibleSubjects', overview.visibleSubjects],
+    ['pricedSubjects', overview.pricedSubjects], ['assignments', overview.assignments],
+    ['flaggedStudents', overview.flaggedStudents]
+  ]
+  const storage = [
+    ['videoStorage', overview.videoBytes], ['databaseStorage', overview.databaseBytes],
+    ['diskAvailable', overview.diskAvailableBytes], ['diskTotal', overview.diskTotalBytes]
+  ]
+  return `
+    <div class="owner-overview">
+      <section aria-labelledby="owner-overview-title">
+        <div class="owner-section-heading">
+          <h2 id="owner-overview-title">${word('overview')}</h2>
+          <button type="button" class="secondary" id="refresh-overview">${word('refreshOverview')}</button>
+        </div>
+        <dl class="owner-metrics">${counts.map(([key, value]) => `
+          <div><dt>${word(key)}</dt><dd>${arabicNumber.format(value)}</dd></div>
+        `).join('')}</dl>
+      </section>
+      <section aria-labelledby="owner-storage-title">
+        <h2 id="owner-storage-title">${word('storage')}</h2>
+        <dl class="owner-metrics">${storage.map(([key, value]) => `
+          <div><dt>${word(key)}</dt><dd>${escapeHTML(formatBytes(value))}</dd></div>
+        `).join('')}</dl>
+      </section>
+    </div>`
+}
+
+function ownerInstructors() {
+  const editing = state.editingInstructor
+  return `
+    <div class="admin-grid">
+      <section class="panel">
+        <h2>${word(editing ? 'changePassword' : 'addInstructor')}</h2>
+        <form id="instructor-form">
+          ${editing ? `<p><strong>${escapeHTML(editing.name)}</strong> · <bdi>${escapeHTML(editing.username)}</bdi></p>` : `
+            <label class="field">${word('instructorName')}<input name="name" maxlength="120" dir="auto" required></label>
+            <label class="field">${word('username')}<input name="username" dir="ltr" minlength="3" maxlength="40" autocomplete="off" required></label>
+          `}
+          <label class="field">${word('password')}
+            <input type="password" name="password" minlength="12" maxlength="256" autocomplete="new-password" required>
+            <small>${word('instructorPasswordHint')}</small>
+          </label>
+          <button type="submit" class="primary">${word(editing ? 'changePassword' : 'addInstructor')}</button>
+          ${editing ? `<button type="button" class="secondary" id="cancel-instructor-edit">${word('cancel')}</button>` : ''}
+          <p class="notice" id="instructor-notice" role="status"></p>
+        </form>
+      </section>
+      <section>
+        <h2>${word('instructors')}</h2>
+        ${state.instructors.length ? `<ul class="manage-list">${state.instructors.map(instructor => `
+          <li>
+            <div class="item-details">
+              <strong dir="auto">${escapeHTML(instructor.name)}</strong>
+              <small><bdi>${escapeHTML(instructor.username)}</bdi> · ${word(instructor.active ? 'active' : 'inactive')}</small>
+              <small>${word('joinedAt', { date: deviceDate.format(new Date(instructor.createdAt)) })}</small>
+            </div>
+            <div class="item-actions">
+              <button type="button" class="text-button" data-instructor-edit="${escapeHTML(instructor.username)}">${word('changePassword')}</button>
+              <button type="button" class="text-button" data-instructor-toggle="${escapeHTML(instructor.username)}">
+                ${word(instructor.active ? 'disableInstructor' : 'enableInstructor')}
+              </button>
+              <button type="button" class="text-button danger" data-instructor-delete="${escapeHTML(instructor.username)}">${word('deleteInstructor')}</button>
+            </div>
+          </li>`).join('')}</ul>` : `<p class="empty">${word('noInstructors')}</p>`}
+      </section>
+    </div>`
+}
+
 function adminTemplate() {
+  const isOwner = ownerPath && state.session.user.owner
+  const tabs = { lectures: adminLectures, subjects: adminSubjects, students: adminStudents }
+  if (isOwner) {
+    tabs.overview = ownerOverview
+    tabs.instructors = ownerInstructors
+  }
   return `
     <div class="workspace">
       <header class="workspace-header">
-        <p class="kicker">${word('instructorWorkspace')}</p>
-        <h1>${word('adminHeading')}</h1>
-        <p class="intro">${word('adminSummary')}</p>
+        ${isOwner ? `<h1>${word('ownerWorkspace')}</h1>` : `
+          <p class="kicker">${word('instructorWorkspace')}</p>
+          <h1>${word('adminHeading')}</h1>
+          <p class="intro">${word('adminSummary')}</p>
+        `}
       </header>
-      <nav class="tabs" aria-label="${word('instructorWorkspace')}">
+      <nav class="tabs" aria-label="${word(isOwner ? 'ownerWorkspace' : 'instructorWorkspace')}">
+        ${isOwner ? `
+          <button type="button" data-tab="overview" aria-pressed="${state.tab === 'overview'}">${word('overview')}</button>
+          <button type="button" data-tab="instructors" aria-pressed="${state.tab === 'instructors'}">${word('instructors')}</button>
+        ` : ''}
         <button type="button" data-tab="lectures" aria-pressed="${state.tab === 'lectures'}">${word('lectures')}</button>
         <button type="button" data-tab="subjects" aria-pressed="${state.tab === 'subjects'}">${word('subjects')}</button>
         <button type="button" data-tab="students" aria-pressed="${state.tab === 'students'}">${word('students')}</button>
       </nav>
       <p class="notice" id="admin-notice" role="status"></p>
       <section class="panel device-alerts" id="device-alerts" aria-live="polite" hidden></section>
-      ${state.tab === 'lectures' ? adminLectures() : state.tab === 'subjects' ? adminSubjects() : adminStudents()}
+      ${tabs[state.tab]()}
       ${dialogTemplate()}
     </div>`
 }
@@ -570,6 +693,16 @@ async function loadData() {
     ])
     state.subjects = subjectData.subjects
     state.deviceAlerts = alertData.alerts
+    if (ownerPath && user.owner) {
+      if (state.tab === 'overview') {
+        state.overview = await request('/api/owner/overview')
+        return
+      }
+      if (state.tab === 'instructors') {
+        state.instructors = (await request('/api/owner/instructors')).instructors
+        return
+      }
+    }
     if (state.tab === 'subjects') return
     if (state.tab === 'students') {
       state.students = (await request('/api/students')).students
@@ -590,6 +723,7 @@ async function initialize() {
       return
     }
     state.session = await request('/api/session')
+    if (ownerPath && !state.session.user?.owner) state.session = null
     await loadData()
     render()
   } catch (error) {
@@ -620,8 +754,8 @@ async function login(form) {
   setNotice(notice, '')
   setBusy(form, true, 'signingIn')
   try {
-    state.session = await request('/api/login', { method: 'POST', data })
-    const destination = state.role === 'admin' ? '/admin' : '/student'
+    state.session = await request(ownerPath ? ownerPath + '/login' : '/api/login', { method: 'POST', data })
+    const destination = ownerPath || (state.role === 'admin' ? '/admin' : '/student')
     history.replaceState(null, '', destination)
     await initialize()
     main.focus()
@@ -850,6 +984,57 @@ function openPlayer(id) {
   video.play().catch(() => {})
 }
 
+async function saveInstructor(form) {
+  const editing = state.editingInstructor
+  const data = Object.fromEntries(new FormData(form))
+  if (editing) data.username = editing.username
+  const label = editing ? 'changePassword' : 'addInstructor'
+  setBusy(form, true, 'saving')
+  try {
+    await request('/api/owner/instructors', { method: editing ? 'PATCH' : 'POST', data })
+    await loadData()
+    state.editingInstructor = null
+    state.notice = editing ? 'instructorPasswordSaved' : 'instructorAdded'
+    render()
+  } catch (error) {
+    if (!sessionExpired(error)) setNotice(document.querySelector('#instructor-notice'), errorText(error))
+  } finally {
+    setBusy(form, false, label)
+  }
+}
+
+async function ownerAction(button) {
+  const { instructorEdit, instructorToggle, instructorDelete } = button.dataset
+  const notice = document.querySelector('#admin-notice')
+  button.disabled = true
+  try {
+    if (button.id === 'refresh-overview') {
+      await loadData()
+    } else if (button.id === 'cancel-instructor-edit') {
+      state.editingInstructor = null
+    } else if (instructorEdit) {
+      state.editingInstructor = state.instructors.find(instructor => instructor.username === instructorEdit)
+    } else {
+      const instructor = state.instructors.find(item => item.username === (instructorDelete || instructorToggle))
+      if (!instructor) return
+      if (instructorDelete && !window.confirm(t('deleteInstructorConfirm', { username: instructor.username }))) return
+      await request('/api/owner/instructors', {
+        method: instructorDelete ? 'DELETE' : 'PATCH',
+        data: { username: instructor.username, active: !instructor.active }
+      })
+      await loadData()
+      state.editingInstructor = null
+      state.notice = instructorDelete ? 'instructorDeleted' : 'instructorStatusSaved'
+    }
+    render()
+    if (instructorEdit) document.querySelector('#instructor-form input')?.focus()
+  } catch (error) {
+    if (!sessionExpired(error)) setNotice(notice, errorText(error))
+  } finally {
+    button.disabled = false
+  }
+}
+
 async function adminAction(button) {
   const { tab, edit, revoke, remove, subjectAvailability, deleteSubject, resetDevice, changePassword, editPrices } = button.dataset
   const notice = document.querySelector('#admin-notice')
@@ -869,6 +1054,7 @@ async function adminAction(button) {
       state.passwordStudent = null
       state.newCredentials = null
       state.pricingSubject = null
+      state.editingInstructor = null
       state.notice = null
     } else if (editPrices) {
       state.pricingSubject = state.subjects.find(subject => subject.id === Number(editPrices))
@@ -955,6 +1141,7 @@ main.addEventListener('submit', event => {
   if (form.id === 'approval-form') approve(form)
   if (form.id === 'student-password-form') changeStudentPassword(form)
   if (form.id === 'subject-form') saveSubject(form)
+  if (form.id === 'instructor-form') saveInstructor(form)
   if (form.dataset.moveLecture) moveLecture(form)
 })
 
@@ -977,6 +1164,9 @@ main.addEventListener('click', event => {
     document.querySelector('#player-dialog').close()
   } else if (button.dataset.play) {
     openPlayer(button.dataset.play)
+  } else if (ownerPath && state.session?.user?.owner &&
+      button.matches('#refresh-overview, #cancel-instructor-edit, [data-instructor-edit], [data-instructor-toggle], [data-instructor-delete]')) {
+    ownerAction(button)
   } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-revoke], [data-remove], [data-subject-availability], [data-delete-subject], [data-reset-device], [data-change-password], [data-edit-prices], #cancel-edit, #cancel-price-edit')) {
     adminAction(button)
   }
@@ -986,7 +1176,7 @@ signOut.addEventListener('click', async () => {
   signOut.disabled = true
   try {
     await request('/api/logout', { method: 'POST' })
-    location.assign(state.session.user.role === 'admin' ? '/admin' : '/student')
+    location.assign(ownerPath || (state.session.user.role === 'admin' ? '/admin' : '/student'))
   } catch (error) {
     if (!sessionExpired(error)) window.alert(errorText(error))
   } finally {

@@ -224,8 +224,15 @@ textarea { resize: vertical; min-height: 96px; }
 .student-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 .student-credentials { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; margin-block-end: 18px; padding: 14px; }
 .student-credentials h3 { margin-block-start: 0; }
+.owner-overview { display: grid; gap: 28px; }
+.owner-section-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.owner-section-heading h2 { margin: 0; }
+.owner-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 152px), 1fr)); gap: 12px; margin: 0; }
+.owner-metrics > div { padding: 15px; border: 1px solid var(--line); border-block-start: 2px solid var(--gold); border-radius: 9px; background: var(--white); }
+.owner-metrics dt { color: var(--muted); font-size: .85rem; }
+.owner-metrics dd { margin: 4px 0 0; color: var(--burgundy); font-size: 1.7rem; font-weight: 700; }
 .device-alerts { margin-block-end: 24px; border-inline-start: 3px solid var(--gold); }
-.tabs { display: inline-flex; padding: 4px; gap: 4px; background: #f0e5dc; border-radius: 7px; margin-bottom: 24px; }
+.tabs { display: inline-flex; flex-wrap: wrap; padding: 4px; gap: 4px; background: #f0e5dc; border-radius: 7px; margin-bottom: 24px; }
 .tabs button { border: 0; background: transparent; white-space: nowrap; }
 .subject-choices { margin: 0 0 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; }
 .subject-choices label { display: flex; align-items: center; gap: 8px; padding-block: 5px; }

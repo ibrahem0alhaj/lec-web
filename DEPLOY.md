@@ -38,6 +38,29 @@ Use a new password at least 12 characters long. The initialization command creat
 
 Open your domain for student sign-in and `/admin` for instructor sign-in. Upload a sample and verify student playback and access revocation before sharing the domain.
 
+## Owner dashboard
+
+To enable the separate owner sign-in, add a private path to the deployment `.env`. Generate it once:
+
+```bash
+printf 'OWNER_LOGIN_PATH=/control-%s\n' "$(openssl rand -hex 24)" >> .env
+```
+
+Keep the path private and save it with your deployment settings. Create the owner account in the same Bash session:
+
+```bash
+read -r -p 'Owner username: ' OWNER_USERNAME
+read -r -s -p 'Owner password: ' OWNER_PASSWORD
+printf '\n'
+OWNER_USERNAME="$OWNER_USERNAME" OWNER_PASSWORD="$OWNER_PASSWORD" \
+  docker compose run --rm --no-deps -e OWNER_USERNAME -e OWNER_PASSWORD \
+  app node server.mjs --initialize
+unset OWNER_USERNAME OWNER_PASSWORD
+docker compose up -d app
+```
+
+Open the private path on your domain and sign in as the owner. The dashboard reports account totals, disk capacity and free space, and estimated usage from stored lectures and the SQLite database. It also provides instructor account controls and the existing student, subject, price, lecture, and browser alert tools.
+
 ## Data and updates
 
 The `lectures` Docker volume holds the database and video files. It persists across container rebuilds and restarts. Keep backups off the VPS. The volume is removed by `docker compose down --volumes`.
