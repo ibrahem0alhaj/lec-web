@@ -22,7 +22,6 @@ const trustedProxyIps = new Set((process.env.TRUSTED_PROXY_IPS || '').split(',')
 const bindStudentSessionsToIp = process.env.BIND_STUDENT_SESSIONS_TO_IP !== '0';
 const sessionLifetimeSeconds = 12 * 60 * 60;
 const maxVideoBytes = 600 * 1024 * 1024;
-const todayInRiyadh = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Riyadh' });
 const deriveKey = promisify(scrypt);
 
 process.umask(0o077);
@@ -73,6 +72,51 @@ db.exec(`
     mime_type TEXT NOT NULL
   );
 `);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS subjects (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    active INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE TABLE IF NOT EXISTS student_subjects (
+    email TEXT NOT NULL REFERENCES users(email) ON DELETE CASCADE,
+    subject_id INTEGER NOT NULL REFERENCES subjects(id),
+    PRIMARY KEY (email, subject_id)
+  );
+`);
+if (!db.prepare('PRAGMA table_info(lectures)').all().some(column => column.name === 'subject_id')) {
+  db.exec(`
+    BEGIN IMMEDIATE;
+    ALTER TABLE lectures ADD COLUMN subject_id INTEGER REFERENCES subjects(id);
+    INSERT INTO subjects (name)
+      SELECT DISTINCT COALESCE(NULLIF(trim(subject_ar), ''), 'محاضرات غير مصنفة')
+      FROM lectures WHERE 1 ON CONFLICT(name) DO NOTHING;
+    UPDATE lectures SET subject_id = (
+      SELECT id FROM subjects WHERE name = COALESCE(NULLIF(trim(lectures.subject_ar), ''), 'محاضرات غير مصنفة')
+    );
+    COMMIT;
+  `);
+}
+db.exec('CREATE INDEX IF NOT EXISTS lectures_by_subject ON lectures(subject_id)');
+
+const subjects = {
+  list: db.prepare('SELECT id, name, active FROM subjects ORDER BY name, id'),
+  active: db.prepare('SELECT id, name FROM subjects WHERE id = ? AND active = 1'),
+  forStudent: db.prepare(`
+    SELECT s.id, s.name, s.active
+    FROM subjects s JOIN student_subjects ss ON ss.subject_id = s.id
+    WHERE ss.email = ? AND (? OR s.active = 1)
+    ORDER BY s.name, s.id
+  `),
+  grant: db.prepare('INSERT INTO student_subjects (email, subject_id) VALUES (?, ?)'),
+  clearGrants: db.prepare('DELETE FROM student_subjects WHERE email = ?'),
+  allowed: db.prepare(`
+    SELECT 1 FROM student_subjects ss JOIN subjects s ON s.id = ss.subject_id
+    WHERE ss.email = ? AND s.id = ? AND s.active = 1
+  `),
+};
+
 
 class HttpError extends Error {
   constructor(status, code, message) {
@@ -214,23 +258,21 @@ function getSession(req) {
 }
 
 function hasAccess(user) {
-  return user.active === 1 && (
-    user.role === 'admin' || (user.expires_at && user.expires_at >= todayInRiyadh.format())
-  );
+  return user.active === 1;
 }
 
 function publicUser(user) {
   return {
     email: user.email,
     role: user.role,
-    expiresAt: user.expires_at,
+    subjects: user.role === 'student' ? subjects.forStudent.all(user.email, 0).map(publicSubject) : [],
   };
 }
 
 function requireUser(session, role) {
   if (!session) throw new HttpError(401, 'AUTH_REQUIRED', 'سجّل الدخول للمتابعة.');
   if (!hasAccess(session)) {
-    throw new HttpError(403, 'ACCESS_INACTIVE', 'اشتراكك غير نشط أو منتهي.');
+    throw new HttpError(403, 'ACCESS_INACTIVE', 'حسابك غير نشط.');
   }
   if (role && session.role !== role) {
     throw new HttpError(403, 'FORBIDDEN', 'هذا الإجراء مخصص للمُدرّس.');
@@ -374,28 +416,52 @@ async function signIn(req, res) {
 function publicStudent(row) {
   return {
     email: row.email,
-    expiresAt: row.expires_at,
+    subjects: subjects.forStudent.all(row.email, 1).map(publicSubject),
     active: hasAccess(row),
     createdAt: row.created_at,
   };
 }
 
-function expiryDate(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    badInput('أدخل تاريخ انتهاء الاشتراك.');
-  }
-  const date = new Date(value + 'T00:00:00Z');
-  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value ||
-      value < todayInRiyadh.format()) {
-    badInput('اختر تاريخ اليوم أو تاريخًا لاحقًا.');
-  }
-  return value;
+function publicSubject(row) {
+  return { id: row.id, name: row.name, active: row.active === 1 };
 }
 
-async function approveStudent(req, res) {
+function requireActiveSubject(id) {
+  const subject = Number.isSafeInteger(id) && id > 0 && subjects.active.get(id);
+  if (!subject) throw new HttpError(400, 'INVALID_SUBJECT', 'اختر مادة متاحة.');
+  return subject;
+}
+
+async function createSubject(req, res) {
+  const body = await readJson(req);
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  if (!name || name.length > 100) badInput('أدخل اسم المادة بما لا يزيد عن ١٠٠ حرف.');
+  requireUser(getSession(req), 'admin');
+  const subject = db.prepare(`
+    INSERT INTO subjects (name) VALUES (?) ON CONFLICT(name) DO NOTHING RETURNING *
+  `).get(name);
+  if (!subject) throw new HttpError(409, 'SUBJECT_EXISTS', 'اسم المادة موجود بالفعل.');
+  json(res, 201, { subject: publicSubject(subject) });
+}
+
+async function setSubjectAvailability(req, res, id) {
+  const body = await readJson(req);
+  if (typeof body.active !== 'boolean') badInput('حدّد حالة ظهور المادة.');
+  requireUser(getSession(req), 'admin');
+  const row = db.prepare('UPDATE subjects SET active = ? WHERE id = ? RETURNING *').get(Number(body.active), id);
+  if (!row) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المادة.');
+  if (!body.active) stopStreams(stream => stream.user.role === 'student' && stream.subjectId === id);
+  json(res, 200, { subject: publicSubject(row) });
+}
+
+async function saveStudentSubscriptions(req, res) {
   const body = await readJson(req);
   const email = emailAddress(body.email);
-  const expiresAt = expiryDate(body.expiresAt);
+  if (!Array.isArray(body.subjectIds) || body.subjectIds.length > 1000 ||
+      body.subjectIds.some(id => !Number.isSafeInteger(id) || id < 1)) {
+    badInput('حدّد المواد المشترك بها الطالب.');
+  }
+  const subjectIds = new Set(body.subjectIds);
   let password;
   if (body.password !== '' && body.password !== undefined) {
     validateNewPassword(body.password);
@@ -407,24 +473,31 @@ async function approveStudent(req, res) {
     throw new HttpError(409, 'EMAIL_IN_USE', 'هذا البريد الإلكتروني مرتبط بحساب مُدرّس.');
   }
   if (!existing && !password) validateNewPassword(body.password);
+  if (!existing && !subjectIds.size) {
+    throw new HttpError(400, 'INVALID_SUBJECT', 'اختر مادة واحدة على الأقل للطالب الجديد.');
+  }
   db.exec('BEGIN IMMEDIATE');
   let student;
   try {
+    const assigned = new Set(subjects.forStudent.all(email, 1).map(subject => subject.id));
+    for (const id of subjectIds) {
+      if (!assigned.has(id)) requireActiveSubject(id);
+    }
     student = db.prepare(`
-      INSERT INTO users (email, role, password, expires_at, created_at)
-      VALUES (?, 'student', ?, ?, ?)
-      ON CONFLICT(email) DO UPDATE SET
-        password = excluded.password,
-        expires_at = excluded.expires_at,
-        active = 1
+      INSERT INTO users (email, role, password, created_at)
+      VALUES (?, 'student', ?, ?)
+      ON CONFLICT(email) DO UPDATE SET password = excluded.password, active = 1
       RETURNING *
-    `).get(email, password ?? existing?.password, expiresAt, new Date().toISOString());
-    revokeSessions(email);
+    `).get(email, password ?? existing?.password, new Date().toISOString());
+    subjects.clearGrants.run(email);
+    for (const id of subjectIds) subjects.grant.run(email, id);
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
   }
+  if (password && existing) revokeSessions(email);
+  else stopStreams(stream => stream.email === email && !subjectIds.has(stream.subjectId));
   json(res, existing ? 200 : 201, { student: publicStudent(student) });
 }
 
@@ -454,7 +527,8 @@ function publicLecture(row) {
     id: row.id,
     title: row.title_ar || 'محاضرة بلا عنوان',
     description: row.description_ar,
-    subject: row.subject_ar,
+    subject: row.subject_name ?? row.subject_ar,
+    subjectId: row.subject_id,
     durationMinutes: row.duration_minutes,
     createdAt: row.created_at,
     size: row.size,
@@ -495,7 +569,7 @@ async function uploadLecture(req, res, params, session) {
 
   const title = lectureText(params, 'title', 160);
   const description = lectureText(params, 'description', 2_000);
-  const subject = lectureText(params, 'subject', 100);
+  const subjectId = requireActiveSubject(Number(params.get('subjectId'))).id;
   if (!title) badInput('أدخل عنوان المحاضرة.');
   const durationValue = params.get('durationMinutes')?.trim();
   const duration = durationValue ? Number(durationValue) : null;
@@ -536,13 +610,14 @@ async function uploadLecture(req, res, params, session) {
     await rename(pending, destination);
     finalFileCreated = true;
     requireUser(getSession(req), 'admin');
+    const subject = requireActiveSubject(subjectId);
     const lecture = db.prepare(`
       INSERT INTO lectures (
         id, title_en, title_ar, description_en, description_ar, subject_en, subject_ar,
-        duration_minutes, created_at, size, mime_type
-      ) VALUES (?, '', ?, '', ?, '', ?, ?, ?, ?, ?) RETURNING *
-    `).get(id, title, description, subject,
-      duration, new Date().toISOString(), size, mime);
+        duration_minutes, created_at, size, mime_type, subject_id
+      ) VALUES (?, '', ?, '', ?, '', ?, ?, ?, ?, ?, ?) RETURNING *
+    `).get(id, title, description, subject.name,
+      duration, new Date().toISOString(), size, mime, subject.id);
     lectureSaved = true;
     json(res, 201, { lecture: publicLecture(lecture) });
   } finally {
@@ -566,9 +641,16 @@ function parseRange(header, size) {
   return { start: Number(start), end: end >= BigInt(size) ? size - 1 : Number(end) };
 }
 
-async function streamLecture(req, res, id) {
-  const row = db.prepare('SELECT size, mime_type FROM lectures WHERE id = ?').get(id);
-  if (!row) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المحاضرة.');
+function authorizedLecture(session, id) {
+  const row = db.prepare('SELECT size, mime_type, subject_id FROM lectures WHERE id = ?').get(id);
+  if (!row || (session.role === 'student' && !subjects.allowed.get(session.email, row.subject_id))) {
+    throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المحاضرة.');
+  }
+  return row;
+}
+
+async function streamLecture(req, res, id, session) {
+  authorizedLecture(session, id);
   const path = resolve(mediaDir, id);
   let file;
   try {
@@ -581,9 +663,7 @@ async function streamLecture(req, res, id) {
   }
   try {
     const session = requireUser(getSession(req));
-    if (!db.prepare('SELECT 1 FROM lectures WHERE id = ?').get(id)) {
-      throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المحاضرة.');
-    }
+    const row = authorizedLecture(session, id);
     const rangeHeader = req.headers.range;
     const range = rangeHeader ? parseRange(rangeHeader, row.size) : undefined;
     const headers = {
@@ -610,6 +690,7 @@ async function streamLecture(req, res, id) {
     const controller = new AbortController();
     liveStreams.set(controller, {
       lectureId: id,
+      subjectId: row.subject_id,
       email: session.email,
       tokenHash: session.token_hash,
       sessionExpiresAt: session.session_expires_at,
@@ -699,6 +780,20 @@ async function route(req, res) {
     res.writeHead(204).end();
     return;
   }
+  if (pathname === '/api/subjects') {
+    requireUser(session, 'admin');
+    if (method === 'GET') return json(res, 200, { subjects: subjects.list.all().map(publicSubject) });
+    if (method === 'POST') {
+      requireCsrf(req, session);
+      return createSubject(req, res);
+    }
+  }
+  const subjectMatch = /^\/api\/subjects\/(\d+)$/.exec(pathname);
+  if (subjectMatch && method === 'PATCH') {
+    requireUser(session, 'admin');
+    requireCsrf(req, session);
+    return setSubjectAvailability(req, res, Number(subjectMatch[1]));
+  }
   if (pathname === '/api/students') {
     requireUser(session, 'admin');
     if (method === 'GET') {
@@ -706,13 +801,23 @@ async function route(req, res) {
       return json(res, 200, { students: students.map(publicStudent) });
     }
     requireCsrf(req, session);
-    if (method === 'POST') return approveStudent(req, res);
+    if (method === 'POST') return saveStudentSubscriptions(req, res);
     if (method === 'PATCH') return revokeStudent(req, res);
   }
   if (pathname === '/api/lectures') {
     requireUser(session);
     if (method === 'GET') {
-      const lectures = db.prepare('SELECT * FROM lectures ORDER BY created_at DESC, id DESC').all();
+      const lectures = session.role === 'admin'
+        ? db.prepare(`
+          SELECT l.*, s.name AS subject_name FROM lectures l
+          LEFT JOIN subjects s ON s.id = l.subject_id ORDER BY l.created_at DESC, l.id DESC
+        `).all()
+        : db.prepare(`
+          SELECT l.*, s.name AS subject_name FROM lectures l
+          JOIN subjects s ON s.id = l.subject_id AND s.active = 1
+          JOIN student_subjects ss ON ss.subject_id = s.id AND ss.email = ?
+          ORDER BY l.created_at DESC, l.id DESC
+        `).all(session.email);
       return json(res, 200, { lectures: lectures.map(publicLecture) });
     }
     if (method === 'POST') {
@@ -731,7 +836,20 @@ async function route(req, res) {
           req.headers['sec-fetch-site'] === 'cross-site') {
         throw new HttpError(403, 'FORBIDDEN', 'افتح الفيديو من مكتبة المحاضرات.');
       }
-      return streamLecture(req, res, id);
+      return streamLecture(req, res, id, session);
+    }
+    if (!video && method === 'PATCH') {
+      requireUser(session, 'admin');
+      requireCsrf(req, session);
+      const body = await readJson(req);
+      requireUser(getSession(req), 'admin');
+      const subject = requireActiveSubject(body.subjectId);
+      const lecture = db.prepare(`
+        UPDATE lectures SET subject_id = ?, subject_ar = ? WHERE id = ? RETURNING *
+      `).get(subject.id, subject.name, id);
+      if (!lecture) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المحاضرة.');
+      stopStreams(stream => stream.lectureId === id && stream.user.role === 'student');
+      return json(res, 200, { lecture: publicLecture(lecture) });
     }
     if (!video && method === 'DELETE') {
       requireUser(session, 'admin');

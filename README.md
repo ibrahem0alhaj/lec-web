@@ -16,8 +16,9 @@ ADMIN_EMAIL="$ADMIN_EMAIL" ADMIN_PASSWORD="$ADMIN_PASSWORD" npm start
 
 Use a unique instructor password of at least 12 characters. The bootstrap credentials create the first instructor account in the database. Subsequent launches can run `npm start` using the same data directory.
 
-- Open `/admin` for instructor sign-in. After a student pays, enter their email, set a unique password, choose an expiry date, and share their login privately. Access lasts through that date in Riyadh time. The site does not send emails or collect payments. You can revoke access from the instructor dashboard.
-- Open `/student` for student sign-in. Active students can watch the published lecture catalog. Renew a student by updating their expiry date at the start of a new semester. Every active student has access to the same catalog.
+- Open `/admin` to add subjects, assign each lecture to a subject, and manage subscriptions by student email. Each subscription lasts until the instructor removes it. Hiding a subject removes it and its lectures from student libraries. Showing it again restores access for students still assigned to it.
+- Open `/student` for student sign-in. Students see only subjects assigned to their account and can play lectures only in those subjects.
+- On upgrade, existing lectures are grouped by their saved subject names. Lectures without a name go into «محاضرات غير مصنفة» and can be moved from the instructor dashboard. Existing accounts need explicit subject assignments before they can see any lectures.
 - Upload a browser-compatible MP4 or WebM file. MP4 encoded with H.264 video and AAC audio is a good default for students using phones. Files stream with byte-range requests so students can seek. Playback starts in the browser without uploading a separate copy to YouTube.
 
 Run `npm test` for the access-control and playback smoke test.

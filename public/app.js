@@ -4,11 +4,19 @@ const translations = {
   show: 'إظهار', hide: 'إخفاء', signIn: 'تسجيل الدخول', signingIn: 'جارٍ تسجيل الدخول…',
   instructorLogin: 'دخول المُدرّس',
   studentIntro: 'سجّل الدخول بالبريد الإلكتروني وكلمة المرور اللذين زوّدك بهما المُدرّس.',
-  adminIntro: 'سجّل الدخول لرفع المحاضرات وإدارة اشتراكات الفصل الدراسي.',
+  adminIntro: 'سجّل الدخول لرفع المحاضرات وإدارة اشتراكات المواد.',
   studentNote: 'يفعّل المُدرّس اشتراكك بعد الدفع.',
   adminNote: 'هذه الصفحة مخصصة لحساب المُدرّس.',
-  library: 'مكتبة المحاضرات', semester: 'اشتراك الفصل الدراسي', accessUntil: 'الاشتراك ساري حتى {date}',
-  availableLectures: 'المحاضرات المتاحة', emptyLectures: 'لم تُنشر أي محاضرات بعد.',
+  library: 'مكتبة المحاضرات', noSubscriptions: 'لم يُفعّل المُدرّس اشتراكك في أي مادة بعد.', noAssignedSubjects: 'لا توجد مواد معيّنة.',
+  subjects: 'المواد', studentSubjects: 'المواد المشترك بها', selectSubject: 'اختر مادة',
+  addSubject: 'إضافة مادة', subjectName: 'اسم المادة', subjectAdded: 'تمت إضافة المادة.',
+  noSubjects: 'أضف مادة أولًا من قسم المواد.', noPublishedSubjects: 'لم تُضف أي مواد بعد.',
+  hideSubject: 'إخفاء', restoreSubject: 'إظهار', hiddenSubject: 'مخفية',
+  hideSubjectConfirm: 'هل تريد إخفاء «{name}» ومحاضراتها عن الطلاب؟',
+  subjectHidden: 'تم إخفاء المادة.', subjectRestored: 'تم إظهار المادة.',
+  subjectExists: 'اسم المادة موجود بالفعل.', invalidSubject: 'اختر مادة متاحة.',
+  changeSubject: 'نقل إلى مادة أخرى', saveSubject: 'نقل', subjectChanged: 'تم نقل المحاضرة.',
+  emptyLectures: 'لم تُنشر أي محاضرات بعد.',
   instructorWorkspace: 'لوحة المُدرّس', adminHeading: 'أدِر محاضراتك وطلابك.',
   adminSummary: 'ارفع المحاضرات وفعّل اشتراكات الطلاب بعد استلام الدفع.',
   lectures: 'المحاضرات', students: 'الطلاب', upload: 'رفع محاضرة', uploading: 'جارٍ الرفع…',
@@ -16,7 +24,7 @@ const translations = {
   subject: 'المادة', duration: 'المدة بالدقائق',
   videoFile: 'ملف الفيديو', selectVideo: 'اختر ملف الفيديو', supportedFiles: 'اختر MP4 أو WebM بحجم لا يتجاوز 600 ميبيبايت. تنسيق MP4 مدعوم في متصفحات أكثر.',
   approve: 'تفعيل اشتراك طالب', accountPassword: 'كلمة مرور الطالب', passwordLength: 'استخدم ١٢ حرفًا على الأقل وأرسل كلمة المرور للطالب بشكل خاص.',
-  expiry: 'الاشتراك ساري حتى', approveButton: 'حفظ الاشتراك', saving: 'جارٍ الحفظ…', approved: 'تم حفظ اشتراك الطالب.',
+  approveButton: 'حفظ الاشتراك', saving: 'جارٍ الحفظ…', approved: 'تم حفظ اشتراك الطالب.',
   studentAccounts: 'حسابات الطلاب', noStudents: 'لم تُضف أي حسابات طلاب بعد.',
   edit: 'تعديل', editStudent: 'تعديل اشتراك الطالب', newPassword: 'كلمة مرور جديدة',
   keepPassword: 'اترك الحقل فارغًا للإبقاء على كلمة مرور الطالب الحالية.',
@@ -43,6 +51,8 @@ const translations = {
 
 const errorKeys = {
   INVALID_LOGIN: 'invalidLogin',
+  INVALID_SUBJECT: 'invalidSubject',
+  SUBJECT_EXISTS: 'subjectExists',
   SESSION_CONFLICT: 'sessionConflict',
   CLIENT_IP_UNAVAILABLE: 'clientIpUnavailable',
   ACCESS_INACTIVE: 'expired',
@@ -59,6 +69,7 @@ const state = {
   tab: 'lectures',
   lectures: [],
   students: [],
+  subjects: [],
   editing: null,
   notice: null
 }
@@ -78,21 +89,6 @@ function escapeHTML(value) {
 }
 
 const word = (key, values) => escapeHTML(t(key, values))
-
-function dateLabel(value) {
-  if (!value) return ''
-  const date = new Date(String(value).slice(0, 10) + 'T12:00:00Z')
-  if (Number.isNaN(date.valueOf())) return ''
-  return new Intl.DateTimeFormat('ar-SA-u-ca-gregory', {
-    dateStyle: 'long', timeZone: 'UTC'
-  }).format(date)
-}
-
-function today() {
-  return new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit'
-  }).format(new Date())
-}
 
 async function request(path, { method = 'GET', data } = {}) {
   const headers = {}
@@ -145,9 +141,9 @@ function authTemplate() {
     </div>`
 }
 
-function lectureCards() {
-  if (!state.lectures.length) return `<p class="empty">${word('emptyLectures')}</p>`
-  return `<div class="card-grid">${state.lectures.map(lecture => {
+function lectureCards(lectures) {
+  if (!lectures.length) return `<p class="empty">${word('emptyLectures')}</p>`
+  return `<div class="card-grid">${lectures.map(lecture => {
     const title = lecture.title
     const parts = [lecture.subject, lecture.durationMinutes && t('length', { count: lecture.durationMinutes })].filter(Boolean)
     return `
@@ -163,23 +159,30 @@ function lectureCards() {
 }
 
 function studentTemplate() {
-  const expiresAt = state.session.user.expiresAt
+  const subscriptions = state.session.user.subjects
   return `
     <div class="workspace">
       <header class="workspace-header student-header">
-        <p class="kicker">${word('semester')}</p>
         <h1>${word('library')}</h1>
-        ${expiresAt ? `<p class="intro">${word('accessUntil', { date: dateLabel(expiresAt) })}</p>` : ''}
       </header>
-      <section aria-labelledby="lecture-heading">
-        <h2 id="lecture-heading">${word('availableLectures')}</h2>
-        ${lectureCards()}
-      </section>
+      ${subscriptions.length ? subscriptions.map(subject => `
+        <section class="subject-section" aria-labelledby="subject-${subject.id}">
+          <h2 id="subject-${subject.id}">${escapeHTML(subject.name)}</h2>
+          ${lectureCards(state.lectures.filter(lecture => lecture.subjectId === subject.id))}
+        </section>
+      `).join('') : `<p class="empty">${word('noSubscriptions')}</p>`}
       ${dialogTemplate()}
     </div>`
 }
 
+function subjectOptions(excludeId) {
+  return `<option value="">${word('selectSubject')}</option>` +
+    state.subjects.filter(subject => subject.active && subject.id !== excludeId)
+      .map(subject => `<option value="${subject.id}">${escapeHTML(subject.name)}</option>`).join('')
+}
+
 function adminLectures() {
+  const hasActiveSubjects = state.subjects.some(subject => subject.active)
   const items = state.lectures.map(lecture => `
     <li>
       <div class="item-details">
@@ -187,6 +190,12 @@ function adminLectures() {
         ${lecture.subject ? `<small dir="auto">${escapeHTML(lecture.subject)}</small>` : ''}
       </div>
       <div class="item-actions">
+        ${state.subjects.some(subject => subject.active && subject.id !== lecture.subjectId) ? `
+          <form class="lecture-subject-form" data-move-lecture="${escapeHTML(lecture.id)}">
+            <select name="subjectId" aria-label="${word('changeSubject')}" required>${subjectOptions(lecture.subjectId)}</select>
+            <button type="submit" class="secondary">${word('saveSubject')}</button>
+          </form>
+        ` : ''}
         <button type="button" class="text-button" data-play="${escapeHTML(lecture.id)}">${word('preview')}</button>
         <button type="button" class="text-button danger" data-remove="${escapeHTML(lecture.id)}">${word('remove')}</button>
       </div>
@@ -195,9 +204,9 @@ function adminLectures() {
     <div class="admin-grid">
       <section class="panel" aria-labelledby="upload-heading">
         <h2 id="upload-heading">${word('upload')}</h2>
-        <form id="upload-form">
+        ${hasActiveSubjects ? `<form id="upload-form">
           <label class="field">${word('title')}<input name="title" maxlength="160" required></label>
-          <label class="field">${word('subject')}<input name="subject" maxlength="100"></label>
+          <label class="field">${word('subject')}<select name="subjectId" required>${subjectOptions()}</select></label>
           <label class="field">${word('description')}<textarea name="description" maxlength="2000"></textarea></label>
           <label class="field">${word('duration')}<input type="number" name="durationMinutes" min="1" max="1440" step="1"></label>
           <label class="field">${word('videoFile')}
@@ -210,7 +219,7 @@ function adminLectures() {
           <button type="submit" class="primary">${word('upload')}</button>
           <progress id="upload-progress" max="100" aria-label="${word('uploading')}" hidden></progress>
           <p id="upload-notice" class="notice" role="status"></p>
-        </form>
+        </form>` : `<p class="empty">${word('noSubjects')}</p><button type="button" class="secondary" data-tab="subjects">${word('subjects')}</button>`}
       </section>
       <section aria-labelledby="manage-lectures-heading">
         <h2 id="manage-lectures-heading">${word('manageLectures')}</h2>
@@ -221,11 +230,17 @@ function adminLectures() {
 
 function adminStudents() {
   const editing = state.editing
+  const assigned = new Set(editing?.subjects.map(subject => subject.id))
+  const choices = state.subjects.filter(subject => subject.active || assigned.has(subject.id))
+  const canSave = editing || choices.length
   const items = state.students.map(student => `
     <li>
       <div class="item-details">
         <strong dir="ltr">${escapeHTML(student.email)}</strong>
-        <small>${word(student.active ? 'active' : 'inactive')}${student.expiresAt ? ' · ' + word('accessUntil', { date: dateLabel(student.expiresAt) }) : ''}</small>
+        <small>${word(student.active ? 'active' : 'inactive')}</small>
+        <small>${student.subjects.length ? student.subjects.map(subject =>
+          escapeHTML(subject.name) + (subject.active ? '' : ' (' + word('hiddenSubject') + ')')
+        ).join('، ') : word('noAssignedSubjects')}</small>
       </div>
       <div class="item-actions">
         <button type="button" class="text-button" data-edit="${escapeHTML(student.email)}">${word('edit')}</button>
@@ -244,10 +259,14 @@ function adminStudents() {
             <input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="256" ${editing ? '' : 'required'}>
             <small>${word(editing ? 'keepPassword' : 'passwordLength')}</small>
           </label>
-          <label class="field">${word('expiry')}
-            <input type="date" name="expiresAt" min="${escapeHTML(today())}" value="${escapeHTML(editing?.expiresAt?.slice(0, 10))}" required>
-          </label>
-          <button type="submit" class="primary">${word('approveButton')}</button>
+          <fieldset class="subject-choices">
+            <legend>${word('studentSubjects')}</legend>
+            ${choices.length ? choices.map(subject => `
+              <label><input type="checkbox" name="subjectIds" value="${subject.id}" ${assigned.has(subject.id) ? 'checked' : ''}>
+                <span>${escapeHTML(subject.name)}${subject.active ? '' : ' (' + word('hiddenSubject') + ')'}</span>
+              </label>`).join('') : `<p>${word('noSubjects')}</p>`}
+          </fieldset>
+          <button type="submit" class="primary" ${canSave ? '' : 'disabled'}>${word('approveButton')}</button>
           ${editing ? `<button type="button" class="secondary" id="cancel-edit">${word('cancel')}</button>` : ''}
           <p id="approval-notice" class="notice" role="status"></p>
         </form>
@@ -255,6 +274,34 @@ function adminStudents() {
       <section aria-labelledby="student-accounts-heading">
         <h2 id="student-accounts-heading">${word('studentAccounts')}</h2>
         ${items ? `<ul class="manage-list">${items}</ul>` : `<p class="empty">${word('noStudents')}</p>`}
+      </section>
+    </div>`
+}
+
+function adminSubjects() {
+  const items = state.subjects.map(subject => `
+    <li>
+      <div class="item-details">
+        <strong dir="auto">${escapeHTML(subject.name)}</strong>
+        ${subject.active ? '' : `<small>${word('hiddenSubject')}</small>`}
+      </div>
+      <button type="button" class="text-button" data-subject-availability="${subject.id}">
+        ${word(subject.active ? 'hideSubject' : 'restoreSubject')}
+      </button>
+    </li>`).join('')
+  return `
+    <div class="admin-grid">
+      <section class="panel">
+        <h2>${word('addSubject')}</h2>
+        <form id="subject-form">
+          <label class="field">${word('subjectName')}<input name="name" maxlength="100" required></label>
+          <button type="submit" class="primary">${word('addSubject')}</button>
+          <p id="subject-notice" class="notice" role="status"></p>
+        </form>
+      </section>
+      <section>
+        <h2>${word('subjects')}</h2>
+        ${items ? `<ul class="manage-list">${items}</ul>` : `<p class="empty">${word('noPublishedSubjects')}</p>`}
       </section>
     </div>`
 }
@@ -289,10 +336,11 @@ function adminTemplate() {
       </header>
       <nav class="tabs" aria-label="${word('instructorWorkspace')}">
         <button type="button" data-tab="lectures" aria-pressed="${state.tab === 'lectures'}">${word('lectures')}</button>
+        <button type="button" data-tab="subjects" aria-pressed="${state.tab === 'subjects'}">${word('subjects')}</button>
         <button type="button" data-tab="students" aria-pressed="${state.tab === 'students'}">${word('students')}</button>
       </nav>
       <p class="notice" id="admin-notice" role="status"></p>
-      ${state.tab === 'lectures' ? adminLectures() : adminStudents()}
+      ${state.tab === 'lectures' ? adminLectures() : state.tab === 'subjects' ? adminSubjects() : adminStudents()}
       ${dialogTemplate()}
     </div>`
 }
@@ -336,11 +384,15 @@ function render() {
 async function loadData() {
   const user = state.session?.user
   if (!user) return
-  if (user.role === 'admin' && state.tab === 'students') {
-    state.students = (await request('/api/students')).students
-  } else {
-    state.lectures = (await request('/api/lectures')).lectures
+  if (user.role === 'admin') {
+    state.subjects = (await request('/api/subjects')).subjects
+    if (state.tab === 'subjects') return
+    if (state.tab === 'students') {
+      state.students = (await request('/api/students')).students
+      return
+    }
   }
+  state.lectures = (await request('/api/lectures')).lectures
 }
 
 async function initialize() {
@@ -453,10 +505,15 @@ async function upload(form) {
 }
 
 async function approve(form) {
-  const data = Object.fromEntries(new FormData(form))
+  const fields = new FormData(form)
+  const data = {
+    email: fields.get('email'),
+    password: fields.get('password'),
+    subjectIds: fields.getAll('subjectIds').map(Number)
+  }
   const notice = document.querySelector('#approval-notice')
-  if (data.expiresAt < today()) {
-    setNotice(notice, t('badDate'))
+  if (!state.editing && !data.subjectIds.length) {
+    setNotice(notice, t('invalidSubject'))
     return
   }
   setNotice(notice, '')
@@ -471,6 +528,38 @@ async function approve(form) {
     if (!sessionExpired(error)) setNotice(notice, errorText(error))
   } finally {
     setBusy(form, false, 'approveButton')
+  }
+}
+
+async function saveSubject(form) {
+  const notice = document.querySelector('#subject-notice')
+  setBusy(form, true, 'saving')
+  try {
+    await request('/api/subjects', { method: 'POST', data: Object.fromEntries(new FormData(form)) })
+    await loadData()
+    state.notice = 'subjectAdded'
+    render()
+  } catch (error) {
+    if (!sessionExpired(error)) setNotice(notice, errorText(error))
+  } finally {
+    setBusy(form, false, 'addSubject')
+  }
+}
+
+async function moveLecture(form) {
+  const subjectId = Number(new FormData(form).get('subjectId'))
+  setBusy(form, true, 'saving')
+  try {
+    await request('/api/lectures/' + encodeURIComponent(form.dataset.moveLecture), {
+      method: 'PATCH', data: { subjectId }
+    })
+    await loadData()
+    state.notice = 'subjectChanged'
+    render()
+  } catch (error) {
+    if (!sessionExpired(error)) setNotice(document.querySelector('#admin-notice'), errorText(error))
+  } finally {
+    setBusy(form, false, 'saveSubject')
   }
 }
 
@@ -529,7 +618,7 @@ function openPlayer(id) {
 }
 
 async function adminAction(button) {
-  const { tab, edit, revoke, remove } = button.dataset
+  const { tab, edit, revoke, remove, subjectAvailability } = button.dataset
   const notice = document.querySelector('#admin-notice')
   button.disabled = true
   try {
@@ -556,6 +645,12 @@ async function adminAction(button) {
       await loadData()
       state.editing = null
       state.notice = 'revoked'
+    } else if (subjectAvailability) {
+      const subject = state.subjects.find(subject => subject.id === Number(subjectAvailability))
+      if (!subject || (subject.active && !window.confirm(t('hideSubjectConfirm', { name: subject.name })))) return
+      await request('/api/subjects/' + subject.id, { method: 'PATCH', data: { active: !subject.active } })
+      await loadData()
+      state.notice = subject.active ? 'subjectHidden' : 'subjectRestored'
     } else if (remove) {
       const lecture = state.lectures.find(item => String(item.id) === remove)
       if (!lecture || !window.confirm(t('removeConfirm', { title: lecture.title }))) return
@@ -594,6 +689,8 @@ main.addEventListener('submit', event => {
   if (form.id === 'login-form') login(form)
   if (form.id === 'upload-form') upload(form)
   if (form.id === 'approval-form') approve(form)
+  if (form.id === 'subject-form') saveSubject(form)
+  if (form.dataset.moveLecture) moveLecture(form)
 })
 
 main.addEventListener('click', event => {
@@ -613,7 +710,7 @@ main.addEventListener('click', event => {
     document.querySelector('#player-dialog').close()
   } else if (button.dataset.play) {
     openPlayer(button.dataset.play)
-  } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-revoke], [data-remove], #cancel-edit')) {
+  } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-revoke], [data-remove], [data-subject-availability], #cancel-edit')) {
     adminAction(button)
   }
 })
@@ -635,7 +732,18 @@ setInterval(async () => {
   if (session?.user?.role !== 'student') return
   try {
     const current = await request('/api/session')
-    if (state.session !== session || current.csrfToken === session.csrfToken) return
+    if (state.session !== session) return
+    if (current.csrfToken === session.csrfToken) {
+      if (JSON.stringify(current.user.subjects) === JSON.stringify(session.user.subjects)) return
+      const { lectures } = await request('/api/lectures')
+      if (state.session !== session) return
+      const player = document.querySelector('#player-dialog')
+      if (player?.open) player.close()
+      state.session = current
+      state.lectures = lectures
+      render()
+      return
+    }
     const player = document.querySelector('#player-dialog')
     if (player?.open) player.close()
     state.session = null

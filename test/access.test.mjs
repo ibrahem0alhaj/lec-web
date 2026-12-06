@@ -9,7 +9,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 
-test('lecture bytes require an active student session or an instructor session', async (t) => {
+test('student lectures and video ranges require a subscription to their subject', async (t) => {
   const mediaDirectory = await mkdtemp(join(tmpdir(), 'lec-web-test-'));
   const freePort = createServer();
   freePort.listen(0, '127.0.0.1');
@@ -28,6 +28,7 @@ test('lecture bytes require an active student session or an instructor session',
       DATA_DIR: mediaDirectory,
       PUBLIC_ORIGIN: '',
       COOKIE_SECURE: '0',
+      BIND_STUDENT_SESSIONS_TO_IP: '1',
       TRUSTED_PROXY_IPS: '127.0.0.1',
       ADMIN_EMAIL: adminEmail,
       ADMIN_PASSWORD: 'test-instructor-password',
@@ -74,27 +75,43 @@ test('lecture bytes require an active student session or an instructor session',
   };
 
   const instructor = await login(adminEmail, 'admin');
-  const grant = (email, expiresAt) => ({
+  const createSubject = async (name) => {
+    const response = await get('/api/subjects', {
+      method: 'POST', headers: { ...instructor, ...json }, body: JSON.stringify({ name }),
+    });
+    assert.equal(response.status, 201);
+    return (await response.json()).subject;
+  };
+  const mathematics = await createSubject('رياضيات');
+  const physics = await createSubject('فيزياء');
+  const grant = (subjectIds, password) => ({
     method: 'POST',
     headers: { ...instructor, ...json },
-    body: JSON.stringify({ email, expiresAt, password: 'test-student-password' }),
+    body: JSON.stringify({ email: studentEmail, subjectIds, password }),
   });
-  const expiry = new Date(Date.now() + 86400_000 * 30).toISOString().slice(0, 10);
-  assert.ok((await get('/api/students', grant(studentEmail, expiry))).ok);
+  assert.equal((await get('/api/students', grant([mathematics.id], 'test-student-password'))).status, 201);
   const student = await login(studentEmail, 'student');
   assert.equal((await get('/api/students', { headers: student })).status, 403);
-  const withoutCsrf = await get('/api/students', { ...grant(studentEmail, expiry), headers: { ...json, Cookie: instructor.Cookie } });
+  const withoutCsrf = await get('/api/students', { ...grant([mathematics.id]), headers: { ...json, Cookie: instructor.Cookie } });
   assert.equal(withoutCsrf.status, 403);
 
   // A minimal MP4 file-type box suffices to exercise the byte-range route.
   const video = Buffer.from('000000186674797069736f6d0000020069736f6d6d703431', 'hex');
-  const query = new URLSearchParams({ title: 'محاضرة تجريبية', subject: 'رياضيات', description: 'وصف المحاضرة', durationMinutes: '1' });
-  const upload = await get('/api/lectures?' + query, {
-    method: 'POST',
-    headers: { ...instructor, 'Content-Type': 'video/mp4' },
-    body: video,
-  });
-  assert.ok(upload.ok, await upload.text());
+  const uploadLecture = async (subjectId) => {
+    const query = new URLSearchParams({ title: 'محاضرة تجريبية', subjectId, description: 'وصف المحاضرة', durationMinutes: '1' });
+    const response = await get('/api/lectures?' + query, {
+      method: 'POST',
+      headers: { ...instructor, 'Content-Type': 'video/mp4' },
+      body: video,
+    });
+    assert.equal(response.status, 201, await response.clone().text());
+    return (await response.json()).lecture;
+  };
+  await uploadLecture(mathematics.id);
+  const unassigned = await uploadLecture(physics.id);
+  const unassignedMedia = '/api/lectures/' + unassigned.id + '/video';
+  assert.equal((await get(unassignedMedia, { headers: { ...student, Range: 'bytes=0-3' } })).status, 404);
+  assert.equal((await get(unassignedMedia, { headers: instructor })).status, 200);
   const catalog = await get('/api/lectures', { headers: student });
   assert.equal(catalog.status, 200);
   const { lectures } = await catalog.json();
@@ -120,6 +137,20 @@ test('lecture bytes require an active student session or an instructor session',
   assert.equal(playback.headers.get('content-range'), 'bytes 4-7/' + video.length);
   assert.match(playback.headers.get('cache-control'), /no-store/);
   assert.equal(await playback.text(), 'ftyp');
+
+  const setAvailability = (id, active) => get('/api/subjects/' + id, {
+    method: 'PATCH', headers: { ...instructor, ...json }, body: JSON.stringify({ active }),
+  });
+  assert.equal((await get('/api/students', grant([mathematics.id, physics.id]))).status, 200);
+  assert.equal((await get(unassignedMedia, { headers: student })).status, 200);
+  assert.equal((await setAvailability(physics.id, false)).status, 200);
+  assert.equal((await get(unassignedMedia, { headers: student })).status, 404);
+  const visible = await (await get('/api/lectures', { headers: student })).json();
+  assert.deepEqual(visible.lectures.map(lecture => lecture.subjectId), [mathematics.id]);
+  assert.equal((await setAvailability(physics.id, true)).status, 200);
+  assert.equal((await get(unassignedMedia, { headers: student })).status, 200);
+  assert.equal((await get('/api/students', grant([mathematics.id]))).status, 200);
+  assert.equal((await get(unassignedMedia, { headers: student })).status, 404);
 
   const logout = await get('/api/logout', { method: 'POST', headers: student });
   assert.ok(logout.ok);
