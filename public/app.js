@@ -1,13 +1,10 @@
 const translations = {
-  privateLibrary: 'مكتبة محاضرات خاصة',
   email: 'البريد الإلكتروني',
   password: 'كلمة المرور', passwordHint: 'أدخل كلمة المرور',
   show: 'إظهار', hide: 'إخفاء', signIn: 'تسجيل الدخول', signingIn: 'جارٍ تسجيل الدخول…',
   instructorLogin: 'دخول المُدرّس',
   studentIntro: 'سجّل الدخول بالبريد الإلكتروني وكلمة المرور اللذين زوّدك بهما المُدرّس.',
   adminIntro: 'سجّل الدخول لرفع المحاضرات وإدارة اشتراكات الفصل الدراسي.',
-  heroTitle: 'نفهم المواد الصعبة معًا.',
-  heroCopy: 'راجع محاضراتك الجامعية بالسرعة التي تناسبك طوال الفصل الدراسي.',
   studentNote: 'يفعّل المُدرّس اشتراكك بعد الدفع.',
   adminNote: 'هذه الصفحة مخصصة لحساب المُدرّس.',
   library: 'مكتبة المحاضرات', semester: 'اشتراك الفصل الدراسي', accessUntil: 'الاشتراك ساري حتى {date}',
@@ -123,12 +120,7 @@ function renderShell() {
 function authTemplate() {
   const admin = state.role === 'admin'
   return `
-    <div class="auth ${admin ? 'auth--instructor' : 'auth--student'}">
-      ${admin ? `<section class="auth-art" aria-label="${word('privateLibrary')}">
-        <p class="kicker art-kicker">${word('privateLibrary')}</p>
-        <h2 class="art-title">${word('heroTitle')}</h2>
-        <p class="art-caption">${word('heroCopy')}</p>
-      </section>` : ''}
+    <div class="auth">
       <section class="auth-content" aria-labelledby="login-heading">
         <h1 id="login-heading">${word(admin ? 'instructorLogin' : 'signIn')}</h1>
         <p class="intro">${word(admin ? 'adminIntro' : 'studentIntro')}</p>
