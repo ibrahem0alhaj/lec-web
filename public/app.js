@@ -8,7 +8,9 @@ const translations = {
   joinedAt: 'تاريخ الانضمام: {date}', filterSubject: 'التصفية حسب المادة',
   allSubjects: 'جميع المواد', joinedDate: 'تاريخ الإضافة', sortStudents: 'الترتيب',
   newestFirst: 'الأحدث أولًا', oldestFirst: 'الأقدم أولًا', noMatchingStudents: 'لا توجد حسابات تطابق التصفية.',
+  matchingStudents: 'عدد الحسابات المطابقة: {count}',
   password: 'كلمة المرور', passwordHint: 'أدخل كلمة المرور',
+  showPassword: 'إظهار كلمة المرور', hidePassword: 'إخفاء كلمة المرور',
   show: 'إظهار', hide: 'إخفاء', signIn: 'تسجيل الدخول', signingIn: 'جارٍ تسجيل الدخول…',
   ownerLogin: 'دخول مالك الموقع', ownerIntro: 'سجّل الدخول لإدارة الموقع ومراجعة التخزين والحسابات.',
   ownerWorkspace: 'لوحة إدارة الموقع', overview: 'نظرة عامة', instructors: 'المُدرّسون',
@@ -67,6 +69,7 @@ const translations = {
   removeConfirm: 'هل تريد حذف محاضرة «{title}» نهائيًا؟', removed: 'تم حذف المحاضرة.',
   length: '{count} دقيقة', loading: 'جارٍ التحميل…', retry: 'حاول مجددًا',
   failed: 'حدث خطأ. حاول مرة أخرى.', invalidLogin: 'اسم المستخدم أو كلمة المرور غير صحيحة.',
+  emptyVideo: 'ملف الفيديو فارغ. اختر ملفًا آخر.',
   expired: 'اشتراكك غير نشط. تواصل مع المُدرّس.',
   rateLimit: 'محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.',
   deviceWarning: 'هذا الحساب مرتبط بمتصفح آخر. هذه المحاولة رقم {attempts}. سيصل تنبيه إلى المُدرّس عند المحاولة الرابعة.',
@@ -87,7 +90,8 @@ const translations = {
   wrongType: 'اختر فيديو بتنسيق MP4 أو WebM.',
   playbackError: 'تعذّر تشغيل المحاضرة. تأكد من صلاحية اشتراكك أو تواصل مع المُدرّس.',
   videoFallback: 'يجب أن يدعم المتصفح تشغيل الفيديو لعرض هذه المحاضرة.',
-  invalidField: 'تحقّق من هذه الخانة.', needsTitle: 'أدخل عنوان المحاضرة.'
+  invalidField: 'تحقّق من هذه الخانة.', needsTitle: 'أدخل عنوان المحاضرة.',
+  actionFor: '{action}: {name}'
 }
 
 const errorKeys = {
@@ -108,9 +112,11 @@ const errorKeys = {
 
 const ownerPath = /^\/control-[a-f0-9]{48}\/?$/.test(location.pathname)
   ? location.pathname.replace(/\/$/, '') : null
+const role = ownerPath || /^\/(?:admin|instructor)\/?$/.test(location.pathname) ? 'admin' : 'student'
+const dashboardPath = ownerPath || (role === 'admin' ? '/admin' : '/student')
 
 const state = {
-  role: ownerPath || /^\/(?:admin|instructor)\/?$/.test(location.pathname) ? 'admin' : 'student',
+  role,
   session: null,
   tab: ownerPath ? 'overview' : 'lectures',
   overview: null,
@@ -144,13 +150,15 @@ function escapeHTML(value) {
 }
 
 const word = (key, values) => escapeHTML(t(key, values))
+const actionLabel = (action, name) => word('actionFor', { action: t(action), name })
 
 async function request(path, { method = 'GET', data } = {}) {
   const headers = {}
   if (method !== 'GET' && state.session?.csrfToken) headers['X-CSRF-Token'] = state.session.csrfToken
   if (data) headers['Content-Type'] = 'application/json'
   const response = await fetch(path, { method, headers, body: data ? JSON.stringify(data) : undefined })
-  const result = response.status === 204 ? null : await response.json()
+  const result = response.status === 204 || !response.headers.get('Content-Type')?.includes('application/json')
+    ? null : await response.json()
   if (!response.ok) {
     throw Object.assign(new Error(result?.error), {
       code: result?.code,
@@ -174,7 +182,8 @@ function errorText(error) {
       attempts: new Intl.NumberFormat('ar-SA').format(error.attempts)
     })
   }
-  return t(errorKeys[error.code] || (error.status === 413 ? 'tooLarge' : error.status === 415 ? 'wrongType' : 'failed'))
+  const key = errorKeys[error.code] || (error.status === 413 ? 'tooLarge' : error.status === 415 ? 'wrongType' : null)
+  return key ? t(key) : error.status >= 400 && error.status < 500 && error.message ? error.message : t('failed')
 }
 
 function renderShell() {
@@ -197,12 +206,13 @@ function authTemplate() {
             <input type="text" name="username" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false"
               ${admin ? 'maxlength="40"' : 'maxlength="8" inputmode="numeric"'} required>
           </label>
-          <label class="field" for="login-password">${word('password')}
+          <div class="field">
+            <label for="login-password">${word('password')}</label>
             <span class="password-field">
               <input id="login-password" type="password" name="password" autocomplete="current-password" maxlength="256" placeholder="${word('passwordHint')}" required>
-              <button class="password-toggle" type="button" id="password-toggle" aria-controls="login-password" aria-pressed="false">${word('show')}</button>
+              <button class="password-toggle" type="button" id="password-toggle" aria-controls="login-password" aria-label="${word('showPassword')}">${word('show')}</button>
             </span>
-          </label>
+          </div>
           <p class="notice" id="login-notice" role="status"></p>
           <button type="submit" class="primary">${word('signIn')}</button>
         </form>
@@ -228,19 +238,13 @@ function lectureCards(lectures) {
   `).join('')}</ul>`
 }
 
-function studentTemplate() {
-  const student = state.session.user
+function studentLibraryContents(student) {
   const subscriptions = student.subjects
   const lecturesBySubject = new Map(subscriptions.map(subject => [subject.id, []]))
   for (const lecture of state.lectures) lecturesBySubject.get(lecture.subjectId)?.push(lecture)
 
   return `
-    <div class="workspace student-library">
-      <header class="student-header">
-        <p class="student-greeting" dir="auto">${word('welcomeStudent', { name: student.name })}</p>
-        <h1>${word('library')}</h1>
-      </header>
-      ${subscriptions.length ? `
+    ${subscriptions.length ? `
         <div class="library-layout">
           <nav class="library-nav" aria-labelledby="library-nav-heading">
             <h2 id="library-nav-heading">${word('mySubjects')}</h2>
@@ -249,7 +253,8 @@ function studentTemplate() {
               return `<li>
                 <a href="#subject-${subject.id}">
                   <span dir="auto">${escapeHTML(subject.name)}</span>
-                  <span class="subject-count" aria-label="${word('lectureCount', { count })}">${count}</span>
+                  <span class="subject-count" aria-hidden="true">${count}</span>
+                  <span class="sr-only">${word('lectureCount', { count })}</span>
                 </a>
               </li>`
             }).join('')}</ul>
@@ -261,7 +266,18 @@ function studentTemplate() {
             </section>
           `).join('')}</div>
         </div>
-      ` : `<p class="empty subject-empty">${word('noSubscriptions')}</p>`}
+      ` : `<p class="empty subject-empty">${word('noSubscriptions')}</p>`}`
+}
+
+function studentTemplate() {
+  const student = state.session.user
+  return `
+    <div class="workspace student-library">
+      <header class="student-header">
+        <p class="student-greeting" dir="auto">${word('welcomeStudent', { name: student.name })}</p>
+        <h1>${word('library')}</h1>
+      </header>
+      <div id="library-content">${studentLibraryContents(student)}</div>
       ${dialogTemplate()}
     </div>`
 }
@@ -283,12 +299,12 @@ function adminLectures() {
       <div class="item-actions lecture-manage-actions">
         ${state.subjects.some(subject => subject.active && subject.id !== lecture.subjectId) ? `
           <form class="lecture-subject-form" data-move-lecture="${escapeHTML(lecture.id)}">
-            <select name="subjectId" aria-label="${word('changeSubject')}" required>${subjectOptions(lecture.subjectId)}</select>
+            <select name="subjectId" aria-label="${actionLabel('changeSubject', lecture.title)}" required>${subjectOptions(lecture.subjectId)}</select>
             <button type="submit" class="secondary">${word('saveSubject')}</button>
           </form>
         ` : ''}
-        <button type="button" class="text-button" data-play="${escapeHTML(lecture.id)}">${word('preview')}</button>
-        <button type="button" class="text-button danger" data-remove="${escapeHTML(lecture.id)}">${word('remove')}</button>
+        <button type="button" class="text-button" data-play="${escapeHTML(lecture.id)}" aria-label="${actionLabel('preview', lecture.title)}">${word('preview')}</button>
+        <button type="button" class="text-button danger" data-remove="${escapeHTML(lecture.id)}" aria-label="${actionLabel('remove', lecture.title)}">${word('remove')}</button>
       </div>
     </li>`).join('')
   return `
@@ -303,9 +319,9 @@ function adminLectures() {
           <label class="field">${word('videoFile')}
             <span class="file-picker">
               <span aria-hidden="true">${word('selectVideo')}</span>
-              <input type="file" name="video" aria-label="${word('videoFile')}" accept="video/mp4,video/webm,.mp4,.webm" required>
+              <input type="file" name="video" aria-label="${word('videoFile')}" aria-describedby="video-file-hint" accept="video/mp4,video/webm,.mp4,.webm" required>
             </span>
-            <small>${word('supportedFiles')}</small>
+            <small id="video-file-hint">${word('supportedFiles')}</small>
           </label>
           <button type="submit" class="primary">${word('upload')}</button>
           <progress id="upload-progress" max="100" aria-label="${word('uploading')}" hidden></progress>
@@ -346,13 +362,17 @@ const studentJoinDate = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit'
 })
 
-function studentResults() {
+function filteredStudents() {
   const { subject, date, sort } = state.studentFilters
   const students = state.students.filter(student =>
     (!subject || student.subjects.some(item => item.id === Number(subject))) &&
     (!date || studentJoinDate.format(new Date(student.createdAt)) === date)
   )
   if (sort === 'oldest') students.reverse()
+  return students
+}
+
+function studentResults(students = filteredStudents()) {
   if (!students.length) return `<p class="empty">${word(state.students.length ? 'noMatchingStudents' : 'noStudents')}</p>`
   return `<ul class="manage-list">${students.map(student => `
     <li>
@@ -366,10 +386,10 @@ function studentResults() {
         <small>${student.device ? word('deviceLinked', { date: deviceDate.format(new Date(student.device.linkedAt)) }) : word('deviceUnlinked')}</small>
       </div>
       <div class="item-actions">
-        <button type="button" class="text-button" data-edit="${escapeHTML(student.username)}">${word('edit')}</button>
-        <button type="button" class="text-button" data-change-password="${escapeHTML(student.username)}">${word('changePassword')}</button>
-        ${student.device ? `<button type="button" class="text-button" data-reset-device="${escapeHTML(student.username)}">${word('resetDevice')}</button>` : ''}
-        ${student.active ? `<button type="button" class="text-button danger" data-revoke="${escapeHTML(student.username)}">${word('revoke')}</button>` : ''}
+        <button type="button" class="text-button" data-edit="${escapeHTML(student.username)}" aria-label="${actionLabel('edit', student.name)}">${word('edit')}</button>
+        <button type="button" class="text-button" data-change-password="${escapeHTML(student.username)}" aria-label="${actionLabel('changePassword', student.name)}">${word('changePassword')}</button>
+        ${student.device ? `<button type="button" class="text-button" data-reset-device="${escapeHTML(student.username)}" aria-label="${actionLabel('resetDevice', student.name)}">${word('resetDevice')}</button>` : ''}
+        ${student.active ? `<button type="button" class="text-button danger" data-revoke="${escapeHTML(student.username)}" aria-label="${actionLabel('revoke', student.name)}">${word('revoke')}</button>` : ''}
       </div>
     </li>`).join('')}</ul>`
 }
@@ -398,7 +418,7 @@ function adminStudents() {
           </form>
         ` : `
           ${credentials ? `<section class="student-credentials">
-            <h3>${word('newCredentials')}</h3>
+            <h3 id="credentials-heading" tabindex="-1">${word('newCredentials')}</h3>
             <label class="field">${word('studentId')}<input dir="ltr" value="${escapeHTML(credentials.username)}" readonly></label>
             <label class="field">${word('password')}<input dir="ltr" value="${escapeHTML(credentials.password)}" readonly></label>
             <button type="button" class="secondary" id="copy-credentials">${word('copyCredentials')}</button>
@@ -434,6 +454,7 @@ function adminStudents() {
             <option value="oldest" ${filters.sort === 'oldest' ? 'selected' : ''}>${word('oldestFirst')}</option>
           </select></label>
         </div>` : ''}
+        <p class="sr-only" id="student-filter-status" role="status"></p>
         <div id="student-results">${studentResults()}</div>
       </section>
     </div>`
@@ -448,7 +469,8 @@ function priceFields(prices) {
   return `<fieldset class="price-fields">
     <legend>${word('pricesCurrency')}</legend>
     ${priceOptions.map(option => `<label class="field">${word(option)}
-      <input type="number" name="${option}" value="${prices ? prices[option] / 100 : ''}" min="0" step="0.01" inputmode="decimal" required>
+      <input name="${option}" value="${prices ? prices[option] / 100 : ''}" inputmode="decimal" maxlength="17"
+        pattern="[0-9٠-٩۰-۹]{1,14}([.٫][0-9٠-٩۰-۹]{1,2})?" required>
     </label>`).join('')}
   </fieldset>`
 }
@@ -479,11 +501,11 @@ function adminSubjects() {
         ${subject.prices ? '' : `<small>${word('pricesMissing')}</small>`}
       </div>
       <div class="item-actions">
-        <button type="button" class="text-button" data-edit-prices="${subject.id}">${word('editPrices')}</button>
-        <button type="button" class="text-button" data-subject-availability="${subject.id}">
+        <button type="button" class="text-button" data-edit-prices="${subject.id}" aria-label="${actionLabel('editPrices', subject.name)}">${word('editPrices')}</button>
+        <button type="button" class="text-button" data-subject-availability="${subject.id}" aria-label="${actionLabel(subject.active ? 'hideSubject' : 'restoreSubject', subject.name)}">
           ${word(subject.active ? 'hideSubject' : 'restoreSubject')}
         </button>
-        <button type="button" class="text-button danger" data-delete-subject="${subject.id}">
+        <button type="button" class="text-button danger" data-delete-subject="${subject.id}" aria-label="${actionLabel('deleteSubject', subject.name)}">
           ${word('deleteSubject')}
         </button>
       </div>
@@ -603,11 +625,11 @@ function ownerInstructors() {
               <small>${word('joinedAt', { date: deviceDate.format(new Date(instructor.createdAt)) })}</small>
             </div>
             <div class="item-actions">
-              <button type="button" class="text-button" data-instructor-edit="${escapeHTML(instructor.username)}">${word('changePassword')}</button>
-              <button type="button" class="text-button" data-instructor-toggle="${escapeHTML(instructor.username)}">
+              <button type="button" class="text-button" data-instructor-edit="${escapeHTML(instructor.username)}" aria-label="${actionLabel('changePassword', instructor.name)}">${word('changePassword')}</button>
+              <button type="button" class="text-button" data-instructor-toggle="${escapeHTML(instructor.username)}" aria-label="${actionLabel(instructor.active ? 'disableInstructor' : 'enableInstructor', instructor.name)}">
                 ${word(instructor.active ? 'disableInstructor' : 'enableInstructor')}
               </button>
-              <button type="button" class="text-button danger" data-instructor-delete="${escapeHTML(instructor.username)}">${word('deleteInstructor')}</button>
+              <button type="button" class="text-button danger" data-instructor-delete="${escapeHTML(instructor.username)}" aria-label="${actionLabel('deleteInstructor', instructor.name)}">${word('deleteInstructor')}</button>
             </div>
           </li>`).join('')}</ul>` : `<p class="empty">${word('noInstructors')}</p>`}
       </section>
@@ -670,6 +692,7 @@ function render() {
     }
   })
   dialog.addEventListener('close', () => {
+    delete dialog.dataset.lectureId
     if (dialog.contains(document.fullscreenElement)) document.exitFullscreen().catch(() => {})
     if (video.webkitDisplayingFullscreen) video.webkitExitFullscreen?.()
     dialog.classList.remove('player-expanded')
@@ -684,36 +707,38 @@ function render() {
   })
 }
 
-async function loadData() {
+async function loadData({ alerts = false } = {}) {
   const user = state.session?.user
   if (!user) return
-  if (user.role === 'admin') {
-    const [subjectData, alertData] = await Promise.all([
-      request('/api/subjects'),
-      request('/api/device-alerts')
-    ])
-    state.subjects = subjectData.subjects
-    state.deviceAlerts = alertData.alerts
-    if (ownerPath && user.owner) {
-      if (state.tab === 'overview') {
-        state.overview = await request('/api/owner/overview')
-        return
-      }
-      if (state.tab === 'instructors') {
-        state.instructors = (await request('/api/owner/instructors')).instructors
-        return
-      }
-    }
-    if (state.tab === 'subjects') return
-    if (state.tab === 'students') {
-      state.students = (await request('/api/students')).students
-      return
+  if (user.role === 'student') {
+    state.lectures = (await request('/api/lectures')).lectures
+    return
+  }
+  const tab = state.tab
+  const tabPaths = {
+    lectures: '/api/lectures', students: '/api/students',
+    overview: '/api/owner/overview', instructors: '/api/owner/instructors'
+  }
+  const [panel, subjects, deviceAlerts] = await Promise.all([
+    tabPaths[tab] && request(tabPaths[tab]),
+    ['lectures', 'subjects', 'students'].includes(tab) && request('/api/subjects'),
+    alerts && request('/api/device-alerts')
+  ])
+  if (panel) state[tab] = tab === 'overview' ? panel : panel[tab]
+  if (subjects) {
+    state.subjects = subjects.subjects
+    if (!state.subjects.some(subject => String(subject.id) === state.studentFilters.subject)) {
+      state.studentFilters.subject = ''
     }
   }
-  state.lectures = (await request('/api/lectures')).lectures
+  if (deviceAlerts) state.deviceAlerts = deviceAlerts.alerts
 }
 
-async function initialize() {
+function sessionMatchesPage(user) {
+  return user?.role === state.role && Boolean(user.owner) === Boolean(ownerPath)
+}
+
+async function initialize(signedInSession) {
   document.body.classList.remove('auth-page')
   renderShell()
   main.innerHTML = `<div class="workspace"><p role="status">${word('loading')}</p></div>`
@@ -724,9 +749,9 @@ async function initialize() {
       main.innerHTML = pricingTemplate(subjects)
       return
     }
-    state.session = await request('/api/session')
-    if (ownerPath && !state.session.user?.owner) state.session = null
-    await loadData()
+    const session = signedInSession ?? await request('/api/session')
+    state.session = sessionMatchesPage(session.user) ? session : null
+    await loadData({ alerts: true })
     render()
   } catch (error) {
     renderShell()
@@ -740,12 +765,39 @@ function setBusy(form, busy, key) {
   submit.textContent = t(key)
 }
 
-function sessionExpired(error) {
-  if (error.status !== 401 && error.code !== 'ACCESS_INACTIVE') return false
+function focusRowAction(attribute, value) {
+  const button = [...main.querySelectorAll(`button[${attribute}]`)]
+    .find(item => item.getAttribute(attribute) === String(value))
+  const target = button ?? main
+  target.focus()
+}
+
+function returnToLogin(message) {
   state.session = null
   state.notice = null
+  state.overview = null
+  state.instructors = []
+  state.lectures = []
+  state.subjects = []
+  state.students = []
+  state.deviceAlerts = []
+  state.editing = null
+  state.editingInstructor = null
+  state.passwordStudent = null
+  state.pricingSubject = null
+  state.newCredentials = null
+  state.studentFilters = { subject: '', date: '', sort: 'newest' }
+  state.tab = ownerPath ? 'overview' : 'lectures'
+  const player = document.querySelector('#player-dialog')
+  if (player?.open) player.close()
   render()
-  setNotice(document.querySelector('#login-notice'), errorText(error))
+  setNotice(document.querySelector('#login-notice'), message)
+  document.querySelector('#login-form input[name="username"]').focus()
+}
+
+function sessionExpired(error) {
+  if (error.status !== 401 && error.code !== 'ACCESS_INACTIVE') return false
+  returnToLogin(errorText(error))
   return true
 }
 
@@ -756,10 +808,9 @@ async function login(form) {
   setNotice(notice, '')
   setBusy(form, true, 'signingIn')
   try {
-    state.session = await request(ownerPath ? ownerPath + '/login' : '/api/login', { method: 'POST', data })
-    const destination = ownerPath || (state.role === 'admin' ? '/admin' : '/student')
-    history.replaceState(null, '', destination)
-    await initialize()
+    const session = await request(ownerPath ? ownerPath + '/login' : '/api/login', { method: 'POST', data })
+    history.replaceState(null, '', dashboardPath)
+    await initialize(session)
     main.focus()
   } catch (error) {
     setNotice(notice, errorText(error))
@@ -779,7 +830,7 @@ function postVideo(file, mimeType, metadata, progress) {
       if (event.lengthComputable) progress.value = (event.loaded * 100) / event.total
     })
     xhr.addEventListener('load', () => {
-      if (xhr.status >= 200 && xhr.status < 300) resolve()
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.lecture) resolve(xhr.response.lecture)
       else reject(Object.assign(new Error(xhr.response?.error), { status: xhr.status, code: xhr.response?.code }))
     })
     xhr.addEventListener('error', () => reject(new Error('Upload connection failed')))
@@ -792,13 +843,21 @@ async function upload(form) {
   const data = new FormData(form)
   const file = data.get('video')
   const notice = document.querySelector('#upload-notice')
-  const mimeType = file.type || (/\.mp4$/i.test(file.name) ? 'video/mp4' : /\.webm$/i.test(file.name) ? 'video/webm' : '')
-  if (!['video/mp4', 'video/webm'].includes(mimeType)) {
+  if (!file?.size) {
+    setNotice(notice, t('emptyVideo'))
+    form.elements.namedItem('video').focus()
+    return
+  }
+  const mimeType = ['video/mp4', 'video/webm'].includes(file.type) ? file.type
+    : /\.mp4$/i.test(file.name) ? 'video/mp4' : /\.webm$/i.test(file.name) ? 'video/webm' : ''
+  if (!mimeType) {
     setNotice(notice, t('wrongType'))
+    form.elements.namedItem('video').focus()
     return
   }
   if (file.size > 600 * 1024 * 1024) {
     setNotice(notice, t('tooLarge'))
+    form.elements.namedItem('video').focus()
     return
   }
   data.delete('video')
@@ -817,11 +876,11 @@ async function upload(form) {
   setNotice(notice, '')
   setBusy(form, true, 'uploading')
   try {
-    await postVideo(file, mimeType, metadata, progress)
-    form.reset()
-    await loadData()
+    const lecture = await postVideo(file, mimeType, metadata, progress)
+    state.lectures.unshift(lecture)
     state.notice = 'uploadSuccess'
     render()
+    document.querySelector('#upload-form input[name="title"]')?.focus()
   } catch (error) {
     if (!sessionExpired(error)) setNotice(notice, errorText(error))
   } finally {
@@ -854,6 +913,8 @@ async function approve(form) {
     state.editing = null
     state.notice = editing ? 'approved' : null
     render()
+    if (editing) focusRowAction('data-edit', editing.username)
+    else document.querySelector('#credentials-heading').focus()
   } catch (error) {
     if (!sessionExpired(error)) setNotice(notice, errorText(error))
   } finally {
@@ -864,14 +925,16 @@ async function approve(form) {
 async function changeStudentPassword(form) {
   const notice = document.querySelector('#password-notice')
   const password = new FormData(form).get('password')
+  const { username } = state.passwordStudent
   setBusy(form, true, 'saving')
   try {
     await request('/api/students/password', {
-      method: 'POST', data: { username: state.passwordStudent.username, password }
+      method: 'POST', data: { username, password }
     })
     state.passwordStudent = null
     state.notice = 'passwordChanged'
     render()
+    focusRowAction('data-change-password', username)
   } catch (error) {
     if (!sessionExpired(error)) setNotice(notice, errorText(error))
   } finally {
@@ -908,6 +971,8 @@ async function saveSubject(form) {
     state.pricingSubject = null
     state.notice = subject ? 'pricesSaved' : 'subjectAdded'
     render()
+    if (subject) focusRowAction('data-edit-prices', subject.id)
+    else document.querySelector('#subject-form input[name="name"]')?.focus()
   } catch (error) {
     if (!sessionExpired(error)) setNotice(notice, errorText(error))
   } finally {
@@ -917,14 +982,16 @@ async function saveSubject(form) {
 
 async function moveLecture(form) {
   const subjectId = Number(new FormData(form).get('subjectId'))
+  const id = form.dataset.moveLecture
   setBusy(form, true, 'saving')
   try {
-    await request('/api/lectures/' + encodeURIComponent(form.dataset.moveLecture), {
+    const { lecture } = await request('/api/lectures/' + encodeURIComponent(id), {
       method: 'PATCH', data: { subjectId }
     })
-    await loadData()
+    state.lectures = state.lectures.map(item => item.id === lecture.id ? lecture : item)
     state.notice = 'subjectChanged'
     render()
+    focusRowAction('data-play', id)
   } catch (error) {
     if (!sessionExpired(error)) setNotice(document.querySelector('#admin-notice'), errorText(error))
   } finally {
@@ -978,7 +1045,9 @@ function openPlayer(id) {
   const lecture = state.lectures.find(item => String(item.id) === id)
   if (!lecture) return
   const dialog = document.querySelector('#player-dialog')
+  if (dialog.open) return
   const video = dialog.querySelector('video')
+  dialog.dataset.lectureId = id
   dialog.querySelector('#player-title').textContent = lecture.title
   setNotice(dialog.querySelector('#player-notice'), '')
   dialog.showModal()
@@ -998,6 +1067,8 @@ async function saveInstructor(form) {
     state.editingInstructor = null
     state.notice = editing ? 'instructorPasswordSaved' : 'instructorAdded'
     render()
+    if (editing) focusRowAction('data-instructor-edit', editing.username)
+    else document.querySelector('#instructor-form input[name="name"]')?.focus()
   } catch (error) {
     if (!sessionExpired(error)) setNotice(document.querySelector('#instructor-notice'), errorText(error))
   } finally {
@@ -1008,10 +1079,12 @@ async function saveInstructor(form) {
 async function ownerAction(button) {
   const { instructorEdit, instructorToggle, instructorDelete } = button.dataset
   const notice = document.querySelector('#admin-notice')
+  const previouslyEditing = state.editingInstructor
   button.disabled = true
   try {
     if (button.id === 'refresh-overview') {
       await loadData()
+      state.notice = null
     } else if (button.id === 'cancel-instructor-edit') {
       state.editingInstructor = null
     } else if (instructorEdit) {
@@ -1030,6 +1103,10 @@ async function ownerAction(button) {
     }
     render()
     if (instructorEdit) document.querySelector('#instructor-form input')?.focus()
+    else if (previouslyEditing && button.id === 'cancel-instructor-edit') focusRowAction('data-instructor-edit', previouslyEditing.username)
+    else if (instructorToggle) focusRowAction('data-instructor-toggle', instructorToggle)
+    else if (instructorDelete) main.focus()
+    else document.getElementById(button.id)?.focus()
   } catch (error) {
     if (!sessionExpired(error)) setNotice(notice, errorText(error))
   } finally {
@@ -1040,6 +1117,9 @@ async function ownerAction(button) {
 async function adminAction(button) {
   const { tab, edit, revoke, remove, subjectAvailability, deleteSubject, resetDevice, changePassword, editPrices } = button.dataset
   const notice = document.querySelector('#admin-notice')
+  const editing = state.editing
+  const passwordStudent = state.passwordStudent
+  const pricingSubject = state.pricingSubject
   button.disabled = true
   try {
     if (tab) {
@@ -1075,33 +1155,35 @@ async function adminAction(button) {
     } else if (resetDevice) {
       if (!window.confirm(t('resetDeviceConfirm', { username: resetDevice }))) return
       await request('/api/students/device-reset', { method: 'POST', data: { username: resetDevice } })
-      await loadData()
+      state.students = state.students.map(student => student.username === resetDevice ? { ...student, device: null } : student)
+      state.deviceAlerts = state.deviceAlerts.filter(alert => alert.username !== resetDevice)
       state.editing = null
       state.notice = 'deviceReset'
     } else if (revoke) {
       if (!window.confirm(t('revokeConfirm', { username: revoke }))) return
-      await request('/api/students', { method: 'PATCH', data: { username: revoke, active: false } })
-      await loadData()
+      const { student } = await request('/api/students', { method: 'PATCH', data: { username: revoke, active: false } })
+      state.students = state.students.map(item => item.username === student.username ? student : item)
       state.editing = null
       state.notice = 'revoked'
     } else if (deleteSubject) {
       const subject = state.subjects.find(subject => subject.id === Number(deleteSubject))
       if (!subject || !window.confirm(t('deleteSubjectConfirm', { name: subject.name }))) return
       await request('/api/subjects/' + subject.id, { method: 'DELETE' })
-      await loadData()
+      state.subjects = state.subjects.filter(item => item.id !== subject.id)
+      if (state.studentFilters.subject === String(subject.id)) state.studentFilters.subject = ''
       if (state.pricingSubject?.id === subject.id) state.pricingSubject = null
       state.notice = 'subjectDeleted'
     } else if (subjectAvailability) {
       const subject = state.subjects.find(subject => subject.id === Number(subjectAvailability))
       if (!subject || (subject.active && !window.confirm(t('hideSubjectConfirm', { name: subject.name })))) return
-      await request('/api/subjects/' + subject.id, { method: 'PATCH', data: { active: !subject.active } })
-      await loadData()
+      const { subject: updated } = await request('/api/subjects/' + subject.id, { method: 'PATCH', data: { active: !subject.active } })
+      state.subjects = state.subjects.map(item => item.id === updated.id ? { ...item, ...updated } : item)
       state.notice = subject.active ? 'subjectHidden' : 'subjectRestored'
     } else if (remove) {
       const lecture = state.lectures.find(item => String(item.id) === remove)
       if (!lecture || !window.confirm(t('removeConfirm', { title: lecture.title }))) return
       await request('/api/lectures/' + encodeURIComponent(remove), { method: 'DELETE' })
-      await loadData()
+      state.lectures = state.lectures.filter(item => item.id !== lecture.id)
       state.notice = 'removed'
     }
     render()
@@ -1109,6 +1191,14 @@ async function adminAction(button) {
     if (changePassword) document.querySelector('#student-password-form input')?.focus()
     if (editPrices) document.querySelector('#subject-form input')?.focus()
     if (tab) document.querySelector('[data-tab="' + tab + '"]')?.focus()
+    if (button.id === 'cancel-edit') {
+      if (editing) focusRowAction('data-edit', editing.username)
+      if (passwordStudent) focusRowAction('data-change-password', passwordStudent.username)
+    }
+    if (button.id === 'cancel-price-edit' && pricingSubject) focusRowAction('data-edit-prices', pricingSubject.id)
+    if (resetDevice || revoke) focusRowAction('data-edit', resetDevice || revoke)
+    if (subjectAvailability) focusRowAction('data-subject-availability', subjectAvailability)
+    if (deleteSubject || remove) main.focus()
   } catch (error) {
     if (!sessionExpired(error)) setNotice(notice, errorText(error))
   } finally {
@@ -1116,19 +1206,49 @@ async function adminAction(button) {
   }
 }
 
+const adminForms = {
+  'upload-form': upload,
+  'approval-form': approve,
+  'student-password-form': changeStudentPassword,
+  'subject-form': saveSubject,
+  'instructor-form': saveInstructor
+}
+
+let adminPending = false
+let adminActionVersion = 0
+async function runAdminAction(action, control) {
+  if (adminPending || signOut.disabled) return
+  adminPending = true
+  adminActionVersion++
+  const tabs = [...main.querySelectorAll('.tabs button')].filter(button => button !== control && !button.disabled)
+  for (const tab of tabs) tab.disabled = true
+  signOut.disabled = true
+  try {
+    await action(control)
+  } finally {
+    for (const tab of tabs) tab.disabled = false
+    signOut.disabled = false
+    adminPending = false
+  }
+}
+
 main.addEventListener('invalid', event => {
-  event.target.setCustomValidity(t('invalidField'))
+  const field = event.target
+  field.setCustomValidity(t(priceOptions.includes(field.name) && field.validity.patternMismatch ? 'invalidPrice' : 'invalidField'))
 }, true)
 
 main.addEventListener('input', event => {
-  event.target.setCustomValidity('')
+  event.target.setCustomValidity?.('')
 })
 
 main.addEventListener('change', event => {
   const input = event.target
+  input.setCustomValidity?.('')
   if (input.closest('#student-filters')) {
     state.studentFilters[input.name] = input.value
-    document.querySelector('#student-results').innerHTML = studentResults()
+    const students = filteredStudents()
+    document.querySelector('#student-results').innerHTML = studentResults(students)
+    document.querySelector('#student-filter-status').textContent = t('matchingStudents', { count: arabicNumber.format(students.length) })
   }
   if (input.type === 'file') {
     input.previousElementSibling.textContent = input.files[0]?.name ?? t('selectVideo')
@@ -1138,13 +1258,12 @@ main.addEventListener('change', event => {
 main.addEventListener('submit', event => {
   const form = event.target
   event.preventDefault()
-  if (form.id === 'login-form') login(form)
-  if (form.id === 'upload-form') upload(form)
-  if (form.id === 'approval-form') approve(form)
-  if (form.id === 'student-password-form') changeStudentPassword(form)
-  if (form.id === 'subject-form') saveSubject(form)
-  if (form.id === 'instructor-form') saveInstructor(form)
-  if (form.dataset.moveLecture) moveLecture(form)
+  if (form.id === 'login-form' && !form.querySelector('[type="submit"]').disabled) {
+    login(form)
+    return
+  }
+  const action = form.dataset.moveLecture ? moveLecture : adminForms[form.id]
+  if (action && state.session?.user?.role === 'admin') runAdminAction(action, form)
 })
 
 main.addEventListener('click', event => {
@@ -1154,7 +1273,7 @@ main.addEventListener('click', event => {
     const password = document.querySelector('#login-password')
     const show = password.type === 'password'
     password.type = show ? 'text' : 'password'
-    button.setAttribute('aria-pressed', String(show))
+    button.setAttribute('aria-label', t(show ? 'hidePassword' : 'showPassword'))
     button.textContent = t(show ? 'hide' : 'show')
   } else if (button.id === 'copy-credentials') {
     copyCredentials()
@@ -1164,13 +1283,13 @@ main.addEventListener('click', event => {
     toggleFullscreen(document.querySelector('#player-dialog'))
   } else if (button.id === 'close-player') {
     document.querySelector('#player-dialog').close()
-  } else if (button.dataset.play) {
+  } else if (button.dataset.play && !adminPending) {
     openPlayer(button.dataset.play)
   } else if (ownerPath && state.session?.user?.owner &&
       button.matches('#refresh-overview, #cancel-instructor-edit, [data-instructor-edit], [data-instructor-toggle], [data-instructor-delete]')) {
-    ownerAction(button)
+    runAdminAction(ownerAction, button)
   } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-revoke], [data-remove], [data-subject-availability], [data-delete-subject], [data-reset-device], [data-change-password], [data-edit-prices], #cancel-edit, #cancel-price-edit')) {
-    adminAction(button)
+    runAdminAction(adminAction, button)
   }
 })
 
@@ -1178,7 +1297,7 @@ signOut.addEventListener('click', async () => {
   signOut.disabled = true
   try {
     await request('/api/logout', { method: 'POST' })
-    location.assign(ownerPath || (state.session.user.role === 'admin' ? '/admin' : '/student'))
+    location.assign(dashboardPath)
   } catch (error) {
     if (!sessionExpired(error)) window.alert(errorText(error))
   } finally {
@@ -1186,39 +1305,48 @@ signOut.addEventListener('click', async () => {
   }
 })
 
-setInterval(async () => {
+let refreshingSession = false
+async function refreshSession() {
   const session = state.session
-  if (!session?.user) return
+  if (!session?.user || document.hidden || refreshingSession || adminPending || signOut.disabled) return
+  refreshingSession = true
+  const actionVersion = adminActionVersion
   try {
     if (session.user.role === 'admin') {
       const { alerts } = await request('/api/device-alerts')
-      if (state.session !== session || JSON.stringify(alerts) === JSON.stringify(state.deviceAlerts)) return
+      if (state.session !== session || adminActionVersion !== actionVersion ||
+          JSON.stringify(alerts) === JSON.stringify(state.deviceAlerts)) return
       state.deviceAlerts = alerts
       renderDeviceAlerts()
       return
     }
     const current = await request('/api/session')
     if (state.session !== session) return
-    if (current.csrfToken === session.csrfToken) {
-      if (JSON.stringify(current.user.subjects) === JSON.stringify(session.user.subjects)) return
-      const { lectures } = await request('/api/lectures')
-      if (state.session !== session) return
-      const player = document.querySelector('#player-dialog')
-      if (player?.open) player.close()
-      state.session = current
-      state.lectures = lectures
-      render()
+    if (current.csrfToken !== session.csrfToken || !sessionMatchesPage(current.user)) {
+      returnToLogin(t('sessionEnded'))
       return
     }
+    if (JSON.stringify(current.user.subjects) === JSON.stringify(session.user.subjects)) return
+    const { lectures } = await request('/api/lectures')
+    if (state.session !== session || signOut.disabled) return
+    state.session = current
+    state.lectures = lectures
+    const library = document.querySelector('#library-content')
     const player = document.querySelector('#player-dialog')
-    if (player?.open) player.close()
-    state.session = null
-    state.lectures = []
-    render()
-    setNotice(document.querySelector('#login-notice'), t('sessionEnded'))
-  } catch {
+    if (!library) return
+    const restoreFocus = library.contains(document.activeElement)
+    if (player.open && !lectures.some(lecture => String(lecture.id) === player.dataset.lectureId)) player.close()
+    library.innerHTML = studentLibraryContents(current.user)
+    if (restoreFocus || (!player.open && document.activeElement === document.body)) main.focus({ preventScroll: true })
+  } catch (error) {
     // A temporary network error is retried on the next check.
+    if (state.session === session && !adminPending && !signOut.disabled) sessionExpired(error)
+  } finally {
+    refreshingSession = false
   }
-}, 5000)
+}
+
+setInterval(refreshSession, 5000)
+document.addEventListener('visibilitychange', refreshSession)
 
 initialize()

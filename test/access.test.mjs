@@ -9,7 +9,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 
-test('student lectures and video ranges require a subscription to their subject', async (t) => {
+test('site routes, account controls and video access enforce their contracts', async (t) => {
   const mediaDirectory = await mkdtemp(join(tmpdir(), 'lec-web-test-'));
   const freePort = createServer();
   freePort.listen(0, '127.0.0.1');
@@ -64,6 +64,25 @@ test('student lectures and video ranges require a subscription to their subject'
     }
   }
   assert.ok(ready, output);
+
+  const style = await get('/styles.css');
+  assert.equal(style.status, 200);
+  assert.match(style.headers.get('cache-control'), /public, no-cache/);
+  const styleTag = style.headers.get('etag');
+  assert.ok(styleTag);
+  await style.arrayBuffer();
+  const cached = await get('/styles.css', { headers: { 'If-None-Match': styleTag } });
+  assert.equal(cached.status, 304);
+  assert.equal(await cached.text(), '');
+  const styleHead = await get('/styles.css', { method: 'HEAD' });
+  assert.equal(styleHead.headers.get('content-length'), style.headers.get('content-length'));
+  assert.equal(await styleHead.text(), '');
+  for (const path of ['/', '/prices', '/admin', ownerPath, '/api/session']) {
+    const response = await get(path);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('cache-control'), /no-store/);
+    await response.arrayBuffer();
+  }
 
   const json = { 'Content-Type': 'application/json' };
   const login = async (username, password, role, headers = {}) => {
@@ -132,7 +151,7 @@ test('student lectures and video ranges require a subscription to their subject'
   });
   assert.equal((await updatePrices({}, prices)).status, 401);
   assert.equal((await updatePrices(instructor, { ...prices, final: '-1' })).status, 400);
-  assert.equal((await updatePrices(instructor, { ...prices, final: '110.10' })).status, 204);
+  assert.equal((await updatePrices(instructor, { ...prices, final: '١١٠٫۱۰' })).status, 204);
   assert.equal((await publicPrices()).find(subject => subject.name === 'رياضيات').prices.final, 11010);
 
   const createStudent = await get('/api/students', {

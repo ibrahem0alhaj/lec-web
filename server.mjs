@@ -163,11 +163,14 @@ function badInput(message) {
   throw new HttpError(400, 'INVALID_INPUT', message);
 }
 
-function normalizeUsername(value) {
-  if (typeof value !== 'string') return '';
-  return value.trim().toLowerCase()
+function normalizeDigits(value) {
+  return value
     .replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 0x660))
     .replace(/[۰-۹]/g, digit => String(digit.charCodeAt(0) - 0x6f0));
+}
+
+function normalizeUsername(value) {
+  return typeof value === 'string' ? normalizeDigits(value.trim().toLowerCase()) : '';
 }
 
 const usernamePattern = /^[a-z0-9][a-z0-9._-]{2,39}$/;
@@ -340,8 +343,11 @@ const studentDevices = {
 
 const sessions = {
   find: db.prepare(`
-    SELECT s.token_hash, s.csrf_token, s.expires_at AS session_expires_at, u.*
+    SELECT s.token_hash, s.csrf_token, s.expires_at AS session_expires_at,
+      u.email, u.username, u.display_name, u.role, u.active, u.is_owner,
+      d.token_hash AS device_token_hash
     FROM sessions s JOIN users u ON u.email = s.email
+    LEFT JOIN student_devices d ON d.email = u.email
     WHERE s.token_hash = ? AND s.expires_at > ?
   `),
   create: db.prepare(`
@@ -391,9 +397,9 @@ function requestDeviceHash(req, email) {
 function getSession(req) {
   const token = readTokenCookie(req, 'lec_session');
   const session = token && sessions.find.get(sessionHash(token), Date.now());
-  if (session?.role === 'student') {
-    const registered = studentDevices.find.get(session.email);
-    if (!registered || registered.token_hash !== requestDeviceHash(req, session.email)) return undefined;
+  if (session?.role === 'student' && (!session.device_token_hash ||
+      session.device_token_hash !== requestDeviceHash(req, session.email))) {
+    return undefined;
   }
   return session;
 }
@@ -486,7 +492,7 @@ setInterval(() => {
     if (bucket.until <= now) loginAttempts.delete(key);
   }
   sessions.prune.run(now);
-  stopStreams(stream => stream.sessionExpiresAt <= now || !hasAccess(stream.user));
+  stopStreams(stream => stream.sessionExpiresAt <= now);
 }, 30_000).unref();
 
 function json(res, status, body) {
@@ -607,7 +613,8 @@ function readPrices(prices) {
   return ['firstMidterm', 'secondMidterm', 'final'].map(key => {
     const price = prices?.[key];
     if (typeof price === 'string') {
-      const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(price.trim());
+      const decimal = normalizeDigits(price.trim()).replace('٫', '.');
+      const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(decimal);
       if (match) {
         const [, whole, fraction = ''] = match;
         const halalas = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
@@ -663,7 +670,7 @@ async function setSubjectAvailability(req, res, id) {
   requireUser(getSession(req), 'admin');
   const row = db.prepare('UPDATE subjects SET active = ? WHERE id = ? RETURNING *').get(Number(body.active), id);
   if (!row) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المادة.');
-  if (!body.active) stopStreams(stream => stream.user.role === 'student' && stream.subjectId === id);
+  if (!body.active) stopStreams(stream => stream.role === 'student' && stream.subjectId === id);
   json(res, 200, { subject: publicSubject(row) });
 }
 
@@ -828,7 +835,7 @@ async function uploadLecture(req, res, params, session) {
   const subjectId = requireActiveSubject(Number(params.get('subjectId'))).id;
   if (!title) badInput('أدخل عنوان المحاضرة.');
   const durationValue = params.get('durationMinutes')?.trim();
-  const duration = durationValue ? Number(durationValue) : null;
+  const duration = durationValue ? Number(normalizeDigits(durationValue)) : null;
   if (duration !== null && (!Number.isInteger(duration) || duration < 1 || duration > 1_440)) {
     badInput('أدخل مدة بين دقيقة واحدة و١٤٤٠ دقيقة.');
   }
@@ -950,7 +957,7 @@ async function streamLecture(req, res, id, session) {
       email: session.email,
       tokenHash: session.token_hash,
       sessionExpiresAt: session.session_expires_at,
-      user: session,
+      role: session.role,
     });
     try {
       await pipeline(file.createReadStream(range), res, { signal: controller.signal });
@@ -978,8 +985,10 @@ const publicTypes = {
   '.woff2': 'font/woff2',
 };
 
+const cacheableAssets = new Set(['/app.js', '/styles.css', '/ishraqat-fahm.webp', '/lecture-hall.webp']);
+
 async function ownerOverview(req, res) {
-  const disk = await statfs(dataDir);
+  const disk = await statfs(mediaDir);
   requireOwner(getSession(req));
   const totals = db.prepare(`
     SELECT
@@ -1074,12 +1083,23 @@ async function servePublic(req, res, pathname) {
     if (!target.startsWith(publicRoot + sep)) {
       throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على الصفحة.');
     }
-    file = await stat(target);
+    file = await stat(target, { bigint: true });
   } catch (error) {
     if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
   }
   if (!file?.isFile()) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على الصفحة.');
-  res.writeHead(200, { 'Content-Type': mime, 'Content-Length': file.size });
+  if (cacheableAssets.has(pathname)) {
+    const version = '"' + [file.size, file.mtimeNs, file.ctimeNs].map(value => value.toString(36)).join('-') + '"';
+    const etag = 'W/' + version;
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'public, no-cache');
+    const validators = req.headers['if-none-match']?.split(',') ?? [];
+    if (validators.some(value => ['*', version, etag].includes(value.trim()))) {
+      res.writeHead(304).end();
+      return;
+    }
+  }
+  res.writeHead(200, { 'Content-Type': mime, 'Content-Length': file.size.toString() });
   if (req.method === 'HEAD') {
     res.end();
   } else {
@@ -1247,7 +1267,14 @@ async function route(req, res) {
         UPDATE lectures SET subject_id = ?, subject_ar = ? WHERE id = ? RETURNING *
       `).get(subject.id, subject.name, id);
       if (!lecture) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المحاضرة.');
-      stopStreams(stream => stream.lectureId === id && stream.user.role === 'student');
+      for (const [controller, stream] of liveStreams) {
+        if (stream.lectureId !== id) continue;
+        if (stream.role === 'student' && !subjects.allowed.get(stream.email, subject.id)) {
+          controller.abort();
+        } else {
+          stream.subjectId = subject.id;
+        }
+      }
       return json(res, 200, { lecture: publicLecture(lecture) });
     }
     if (!video && method === 'DELETE') {
