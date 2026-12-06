@@ -280,7 +280,7 @@ function adminLectures() {
         <strong dir="auto">${escapeHTML(lecture.title)}</strong>
         ${lecture.subject ? `<small dir="auto">${escapeHTML(lecture.subject)}</small>` : ''}
       </div>
-      <div class="item-actions">
+      <div class="item-actions lecture-manage-actions">
         ${state.subjects.some(subject => subject.active && subject.id !== lecture.subjectId) ? `
           <form class="lecture-subject-form" data-move-lecture="${escapeHTML(lecture.id)}">
             <select name="subjectId" aria-label="${word('changeSubject')}" required>${subjectOptions(lecture.subjectId)}</select>
@@ -649,6 +649,7 @@ function adminTemplate() {
 function render() {
   renderShell()
   const user = state.session?.user
+  document.body.classList.toggle('auth-page', !user)
   if (!user) {
     main.innerHTML = authTemplate()
     return
@@ -713,6 +714,7 @@ async function loadData() {
 }
 
 async function initialize() {
+  document.body.classList.remove('auth-page')
   renderShell()
   main.innerHTML = `<div class="workspace"><p role="status">${word('loading')}</p></div>`
   try {
