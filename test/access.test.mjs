@@ -152,6 +152,19 @@ test('student lectures and video ranges require a subscription to their subject'
   assert.equal((await get('/api/students', grant([mathematics.id]))).status, 200);
   assert.equal((await get(unassignedMedia, { headers: student })).status, 404);
 
+  const emptySubject = await createSubject('كيمياء');
+  const deleteSubject = (subjectId, headers) => get('/api/subjects/' + subjectId, {
+    method: 'DELETE', headers,
+  });
+  assert.equal((await get('/api/students', grant([mathematics.id, emptySubject.id]))).status, 200);
+  assert.equal((await deleteSubject(emptySubject.id, student)).status, 403);
+  assert.equal((await deleteSubject(mathematics.id, instructor)).status, 409);
+  assert.equal((await get(media, { headers: student })).status, 200);
+  assert.equal((await deleteSubject(emptySubject.id, instructor)).status, 204);
+  const afterDelete = await (await get('/api/session', { headers: student })).json();
+  assert.deepEqual(afterDelete.user.subjects.map(subject => subject.id), [mathematics.id]);
+  assert.notEqual((await createSubject('كيمياء')).id, emptySubject.id);
+
   const logout = await get('/api/logout', { method: 'POST', headers: student });
   assert.ok(logout.ok);
   assert.equal((await get(media, { headers: student })).status, 401);

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { createReadStream, mkdirSync, realpathSync } from 'node:fs';
 import { open, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -438,8 +438,8 @@ async function createSubject(req, res) {
   if (!name || name.length > 100) badInput('أدخل اسم المادة بما لا يزيد عن ١٠٠ حرف.');
   requireUser(getSession(req), 'admin');
   const subject = db.prepare(`
-    INSERT INTO subjects (name) VALUES (?) ON CONFLICT(name) DO NOTHING RETURNING *
-  `).get(name);
+    INSERT INTO subjects (id, name) VALUES (?, ?) ON CONFLICT(name) DO NOTHING RETURNING *
+  `).get(randomInt(1, 2 ** 48 - 1), name);
   if (!subject) throw new HttpError(409, 'SUBJECT_EXISTS', 'اسم المادة موجود بالفعل.');
   json(res, 201, { subject: publicSubject(subject) });
 }
@@ -452,6 +452,23 @@ async function setSubjectAvailability(req, res, id) {
   if (!row) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المادة.');
   if (!body.active) stopStreams(stream => stream.user.role === 'student' && stream.subjectId === id);
   json(res, 200, { subject: publicSubject(row) });
+}
+
+function deleteSubject(res, id) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (db.prepare('SELECT 1 FROM lectures WHERE subject_id = ?').get(id)) {
+      throw new HttpError(409, 'SUBJECT_HAS_LECTURES', 'انقل محاضرات المادة قبل حذفها.');
+    }
+    db.prepare('DELETE FROM student_subjects WHERE subject_id = ?').run(id);
+    const { changes } = db.prepare('DELETE FROM subjects WHERE id = ?').run(id);
+    if (!changes) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المادة.');
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  res.writeHead(204).end();
 }
 
 async function saveStudentSubscriptions(req, res) {
@@ -789,10 +806,13 @@ async function route(req, res) {
     }
   }
   const subjectMatch = /^\/api\/subjects\/(\d+)$/.exec(pathname);
-  if (subjectMatch && method === 'PATCH') {
+  if (subjectMatch && (method === 'PATCH' || method === 'DELETE')) {
     requireUser(session, 'admin');
     requireCsrf(req, session);
-    return setSubjectAvailability(req, res, Number(subjectMatch[1]));
+    const id = Number(subjectMatch[1]);
+    if (!Number.isSafeInteger(id) || id < 1) badInput('معرّف المادة غير صالح.');
+    if (method === 'DELETE') return deleteSubject(res, id);
+    return setSubjectAvailability(req, res, id);
   }
   if (pathname === '/api/students') {
     requireUser(session, 'admin');

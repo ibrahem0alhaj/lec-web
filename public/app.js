@@ -11,6 +11,10 @@ const translations = {
   subjects: 'المواد', studentSubjects: 'المواد المشترك بها', selectSubject: 'اختر مادة',
   addSubject: 'إضافة مادة', subjectName: 'اسم المادة', subjectAdded: 'تمت إضافة المادة.',
   noSubjects: 'أضف مادة أولًا من قسم المواد.', noPublishedSubjects: 'لم تُضف أي مواد بعد.',
+  deleteSubject: 'حذف المادة',
+  deleteSubjectConfirm: 'هل تريد حذف «{name}» نهائيًا وإزالتها من اشتراكات الطلاب؟',
+  subjectDeleted: 'تم حذف المادة.',
+  subjectHasLectures: 'انقل محاضرات هذه المادة إلى مادة أخرى من قسم المحاضرات قبل حذفها.',
   hideSubject: 'إخفاء', restoreSubject: 'إظهار', hiddenSubject: 'مخفية',
   hideSubjectConfirm: 'هل تريد إخفاء «{name}» ومحاضراتها عن الطلاب؟',
   subjectHidden: 'تم إخفاء المادة.', subjectRestored: 'تم إظهار المادة.',
@@ -53,6 +57,7 @@ const errorKeys = {
   INVALID_LOGIN: 'invalidLogin',
   INVALID_SUBJECT: 'invalidSubject',
   SUBJECT_EXISTS: 'subjectExists',
+  SUBJECT_HAS_LECTURES: 'subjectHasLectures',
   SESSION_CONFLICT: 'sessionConflict',
   CLIENT_IP_UNAVAILABLE: 'clientIpUnavailable',
   ACCESS_INACTIVE: 'expired',
@@ -285,9 +290,14 @@ function adminSubjects() {
         <strong dir="auto">${escapeHTML(subject.name)}</strong>
         ${subject.active ? '' : `<small>${word('hiddenSubject')}</small>`}
       </div>
-      <button type="button" class="text-button" data-subject-availability="${subject.id}">
-        ${word(subject.active ? 'hideSubject' : 'restoreSubject')}
-      </button>
+      <div class="item-actions">
+        <button type="button" class="text-button" data-subject-availability="${subject.id}">
+          ${word(subject.active ? 'hideSubject' : 'restoreSubject')}
+        </button>
+        <button type="button" class="text-button danger" data-delete-subject="${subject.id}">
+          ${word('deleteSubject')}
+        </button>
+      </div>
     </li>`).join('')
   return `
     <div class="admin-grid">
@@ -618,7 +628,7 @@ function openPlayer(id) {
 }
 
 async function adminAction(button) {
-  const { tab, edit, revoke, remove, subjectAvailability } = button.dataset
+  const { tab, edit, revoke, remove, subjectAvailability, deleteSubject } = button.dataset
   const notice = document.querySelector('#admin-notice')
   button.disabled = true
   try {
@@ -645,6 +655,12 @@ async function adminAction(button) {
       await loadData()
       state.editing = null
       state.notice = 'revoked'
+    } else if (deleteSubject) {
+      const subject = state.subjects.find(subject => subject.id === Number(deleteSubject))
+      if (!subject || !window.confirm(t('deleteSubjectConfirm', { name: subject.name }))) return
+      await request('/api/subjects/' + subject.id, { method: 'DELETE' })
+      await loadData()
+      state.notice = 'subjectDeleted'
     } else if (subjectAvailability) {
       const subject = state.subjects.find(subject => subject.id === Number(subjectAvailability))
       if (!subject || (subject.active && !window.confirm(t('hideSubjectConfirm', { name: subject.name })))) return
@@ -710,7 +726,7 @@ main.addEventListener('click', event => {
     document.querySelector('#player-dialog').close()
   } else if (button.dataset.play) {
     openPlayer(button.dataset.play)
-  } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-revoke], [data-remove], [data-subject-availability], #cancel-edit')) {
+  } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-revoke], [data-remove], [data-subject-availability], [data-delete-subject], #cancel-edit')) {
     adminAction(button)
   }
 })
