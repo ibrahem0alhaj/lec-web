@@ -40,7 +40,6 @@ button:disabled { cursor: wait; opacity: .65; }
 .secondary:hover { background: #f1e6dc; }
 .site-footer { min-height: 62px; border-top: 1px solid var(--line); color: var(--muted); font-size: .82rem; }
 .site-footer span:first-child { font-weight: 650; }
-.footer-links { display: flex; flex-wrap: wrap; gap: 8px; }
 .instructor-link { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: .75rem; text-decoration: none; }
 .instructor-link:hover { background: #f1e6dc; color: var(--burgundy-dark); }
 body:has(.auth) { grid-template-rows: minmax(24px, 1fr) auto auto minmax(64px, 1fr); }
@@ -96,6 +95,7 @@ textarea { resize: vertical; min-height: 96px; }
 .text-button { border: 0; padding: 6px 0; background: transparent; color: var(--burgundy-dark); }
 .text-button:hover { text-decoration: underline; }
 .auth .primary { width: 100%; min-height: 48px; margin-top: 3px; }
+.login-prices { display: grid; place-items: center; min-height: 44px; margin-block-start: 10px; color: var(--burgundy); text-decoration: none; }
 .auth-note { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding-top: 17px; margin: 23px 0 0; color: var(--muted); font-size: .82rem; }
 .lock { position: relative; width: 12px; height: 9px; border: 1px solid currentColor; border-radius: 2px; flex: 0 0 auto; }
 .lock::before { content: ""; position: absolute; inset: -6px 2px auto; height: 6px; border: 1px solid currentColor; border-block-end: 0; border-radius: 5px 5px 0 0; }

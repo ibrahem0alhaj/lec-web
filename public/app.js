@@ -106,7 +106,6 @@ const state = {
 
 const main = document.querySelector('#main')
 const onPricingPage = /^\/prices\/?$/.test(location.pathname)
-const pricesLink = document.querySelector('#prices-link')
 const instructorLink = document.querySelector('#instructor-link')
 const signOut = document.querySelector('#sign-out')
 
@@ -157,7 +156,6 @@ function errorText(error) {
 function renderShell() {
   signOut.hidden = !state.session?.user
   instructorLink.hidden = onPricingPage || state.role === 'admin' || Boolean(state.session?.user)
-  if (onPricingPage) pricesLink.setAttribute('aria-current', 'page')
 }
 
 function authTemplate() {
@@ -182,6 +180,7 @@ function authTemplate() {
           <p class="notice" id="login-notice" role="status"></p>
           <button type="submit" class="primary">${word('signIn')}</button>
         </form>
+        ${admin ? '' : `<a class="secondary login-prices" href="/prices">${word('pricing')}</a>`}
         <p class="auth-note"><span class="lock" aria-hidden="true"></span>${word(admin ? 'adminNote' : 'studentNote')}</p>
       </section>
     </div>`
