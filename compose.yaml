@@ -1,0 +1,28 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN to the site's hostname}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+  app:
+    build: .
+    restart: unless-stopped
+    # The app listens on loopback inside Caddy's network namespace.
+    network_mode: "service:caddy"
+    environment:
+      HOST: 127.0.0.1
+      DATA_DIR: /var/lib/lec-web
+      PUBLIC_ORIGIN: https://${DOMAIN:?Set DOMAIN to the site's hostname}
+      TRUSTED_PROXY_IPS: 127.0.0.1
+    volumes:
+      - lectures:/var/lib/lec-web
+
+volumes:
+  lectures:
+  certificates:

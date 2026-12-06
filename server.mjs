@@ -1,0 +1,783 @@
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { createReadStream, mkdirSync, realpathSync } from 'node:fs';
+import { open, realpath, rename, stat, unlink } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { isIP } from 'node:net';
+import { extname, resolve, sep } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const host = process.env.HOST || '0.0.0.0';
+const port = Number(process.env.PORT || 3000);
+const root = fileURLToPath(new URL('.', import.meta.url));
+const dataDir = resolve(root, process.env.DATA_DIR || 'data');
+const mediaDir = resolve(dataDir, 'media');
+const publicDir = resolve(root, 'public');
+const publicRoot = realpathSync(publicDir);
+const origin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN).origin : null;
+const secureCookie = process.env.COOKIE_SECURE === '1' || origin?.startsWith('https://');
+const trustedProxyIps = new Set((process.env.TRUSTED_PROXY_IPS || '').split(',').map(ip => ip.trim()).filter(Boolean));
+const sessionLifetimeSeconds = 12 * 60 * 60;
+const maxVideoBytes = 600 * 1024 * 1024;
+const todayInRiyadh = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Riyadh' });
+const deriveKey = promisify(scrypt);
+
+process.umask(0o077);
+function ensurePrivateStorage(path) {
+  if ([publicDir, publicRoot].some(dir => path === dir || path.startsWith(dir + sep))) {
+    throw new Error('Set DATA_DIR to a location outside the public directory.');
+  }
+}
+
+ensurePrivateStorage(dataDir);
+mkdirSync(dataDir, { recursive: true });
+ensurePrivateStorage(realpathSync(dataDir));
+mkdirSync(mediaDir, { recursive: true });
+ensurePrivateStorage(realpathSync(mediaDir));
+const db = new DatabaseSync(resolve(dataDir, 'lec-web.sqlite'));
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+  PRAGMA busy_timeout = 5000;
+
+  CREATE TABLE IF NOT EXISTS users (
+    email TEXT PRIMARY KEY,
+    role TEXT NOT NULL CHECK (role IN ('student', 'admin')),
+    password TEXT NOT NULL,
+    expires_at TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE REFERENCES users(email) ON DELETE CASCADE,
+    csrf_token TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS lectures (
+    id TEXT PRIMARY KEY,
+    title_en TEXT NOT NULL,
+    title_ar TEXT NOT NULL,
+    description_en TEXT NOT NULL,
+    description_ar TEXT NOT NULL,
+    subject_en TEXT NOT NULL,
+    subject_ar TEXT NOT NULL,
+    duration_minutes INTEGER,
+    created_at TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mime_type TEXT NOT NULL
+  );
+`);
+
+class HttpError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function badInput(message) {
+  throw new HttpError(400, 'INVALID_INPUT', message);
+}
+
+function emailAddress(value) {
+  if (typeof value !== 'string') badInput('أدخل بريدًا إلكترونيًا صالحًا.');
+  const email = value.trim().toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) {
+    badInput('أدخل بريدًا إلكترونيًا صالحًا.');
+  }
+  return email;
+}
+
+function validateNewPassword(value) {
+  if (typeof value !== 'string' || value.length < 12 || value.length > 256) {
+    badInput('استخدم كلمة مرور من ١٢ إلى ٢٥٦ حرفًا.');
+  }
+}
+
+async function hashPassword(value) {
+  const salt = randomBytes(16).toString('hex');
+  const hash = await deriveKey(value, salt, 64);
+  return salt + ':' + hash.toString('hex');
+}
+
+async function verifyPassword(value, stored) {
+  const [salt, expected] = stored.split(':');
+  const hash = await deriveKey(value, salt, 64);
+  return timingSafeEqual(hash, Buffer.from(expected, 'hex'));
+}
+
+const adminEmail = process.env.ADMIN_EMAIL;
+const adminPassword = process.env.ADMIN_PASSWORD;
+if (Boolean(adminEmail) !== Boolean(adminPassword)) {
+  throw new Error('Set both ADMIN_EMAIL and ADMIN_PASSWORD to configure the instructor account.');
+}
+if (adminEmail && adminPassword) {
+  const email = emailAddress(adminEmail);
+  validateNewPassword(adminPassword);
+  const existing = db.prepare('SELECT role, password FROM users WHERE email = ?').get(email);
+  if (existing?.role === 'student') {
+    throw new Error('The configured instructor email already belongs to a student account.');
+  }
+  if (!existing) {
+    db.prepare(`
+      INSERT INTO users (email, role, password, created_at) VALUES (?, 'admin', ?, ?)
+    `).run(email, await hashPassword(adminPassword), new Date().toISOString());
+  } else if (!(await verifyPassword(adminPassword, existing.password))) {
+    const password = await hashPassword(adminPassword);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('UPDATE users SET password = ? WHERE email = ?').run(password, email);
+      db.prepare('DELETE FROM sessions WHERE email = ?').run(email);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+}
+if (!db.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
+  throw new Error('Set ADMIN_EMAIL and ADMIN_PASSWORD before the first start.');
+}
+if (process.argv.includes('--initialize')) {
+  db.close();
+  console.log('Instructor account initialized.');
+  process.exit(0);
+}
+const dummyPassword = await hashPassword(randomBytes(32).toString('hex'));
+
+if (!db.prepare('PRAGMA table_info(sessions)').all().some(column => column.name === 'client_ip')) {
+  db.exec("ALTER TABLE sessions ADD COLUMN client_ip TEXT");
+}
+
+const sessions = {
+  find: db.prepare(`
+    SELECT s.token_hash, s.csrf_token, s.client_ip, s.expires_at AS session_expires_at, u.*
+    FROM sessions s JOIN users u ON u.email = s.email
+    WHERE s.token_hash = ? AND s.expires_at > ?
+  `),
+  forEmail: db.prepare('SELECT token_hash, client_ip FROM sessions WHERE email = ? AND expires_at > ?'),
+  create: db.prepare(`
+    INSERT INTO sessions (token_hash, email, csrf_token, expires_at, client_ip)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(email) DO UPDATE SET
+      token_hash = excluded.token_hash,
+      csrf_token = excluded.csrf_token,
+      expires_at = excluded.expires_at,
+      client_ip = excluded.client_ip
+  `),
+  delete: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
+  deleteForEmail: db.prepare('DELETE FROM sessions WHERE email = ?'),
+  prune: db.prepare('DELETE FROM sessions WHERE expires_at <= ?'),
+};
+
+const liveStreams = new Map();
+const loginAttempts = new Map();
+
+function sessionHash(rawToken) {
+  return createHash('sha256').update(rawToken).digest('hex');
+}
+
+function normalizeIp(ip) {
+  if (ip.startsWith('::ffff:') && isIP(ip.slice(7)) === 4) return ip.slice(7);
+  return ip;
+}
+
+function clientIp(req) {
+  const peer = normalizeIp(req.socket.remoteAddress || '');
+  if (!trustedProxyIps.has(peer)) return peer;
+  // A trusted proxy must overwrite this header with a single verified address.
+  const forwarded = req.headers['x-real-ip'];
+  return typeof forwarded === 'string' && isIP(forwarded) ? normalizeIp(forwarded) : '';
+}
+
+function requestSessionHash(req) {
+  const token = req.headers.cookie?.match(/(?:^|;\s*)lec_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+  return token ? sessionHash(token) : undefined;
+}
+
+function getSession(req) {
+  const hash = requestSessionHash(req);
+  const session = hash && sessions.find.get(hash, Date.now());
+  if (session?.role === 'student' && (!session.client_ip || session.client_ip !== clientIp(req))) {
+    revokeSessions(session.email);
+    return undefined;
+  }
+  return session;
+}
+
+function hasAccess(user) {
+  return user.active === 1 && (
+    user.role === 'admin' || (user.expires_at && user.expires_at >= todayInRiyadh.format())
+  );
+}
+
+function publicUser(user) {
+  return {
+    email: user.email,
+    role: user.role,
+    expiresAt: user.expires_at,
+  };
+}
+
+function requireUser(session, role) {
+  if (!session) throw new HttpError(401, 'AUTH_REQUIRED', 'سجّل الدخول للمتابعة.');
+  if (!hasAccess(session)) {
+    throw new HttpError(403, 'ACCESS_INACTIVE', 'اشتراكك غير نشط أو منتهي.');
+  }
+  if (role && session.role !== role) {
+    throw new HttpError(403, 'FORBIDDEN', 'هذا الإجراء مخصص للمُدرّس.');
+  }
+  return session;
+}
+
+function checkOrigin(req) {
+  const requestOrigin = req.headers.origin;
+  const sameHost = requestOrigin === 'http://' + req.headers.host ||
+    requestOrigin === 'https://' + req.headers.host;
+  if (req.headers['sec-fetch-site'] === 'cross-site' ||
+      (requestOrigin && (origin ? requestOrigin !== origin : !sameHost))) {
+    throw new HttpError(403, 'FORBIDDEN', 'مصدر الطلب غير مسموح به.');
+  }
+}
+
+function requireCsrf(req, session) {
+  checkOrigin(req);
+  const token = req.headers['x-csrf-token'];
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) ||
+      !timingSafeEqual(Buffer.from(token), Buffer.from(session.csrf_token))) {
+    throw new HttpError(403, 'FORBIDDEN', 'رمز الأمان مفقود أو غير صالح.');
+  }
+}
+
+function sessionCookie(token, seconds) {
+  const cookie = 'lec_session=' + token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' + seconds;
+  return secureCookie ? cookie + '; Secure' : cookie;
+}
+
+function stopStreams(matches) {
+  for (const [controller, stream] of liveStreams) {
+    if (matches(stream)) controller.abort();
+  }
+}
+
+function revokeSessions(email) {
+  sessions.deleteForEmail.run(email);
+  stopStreams(stream => stream.email === email);
+}
+
+function limitLogin(key, limit, windowMs) {
+  const now = Date.now();
+  let bucket = loginAttempts.get(key);
+  if (!bucket || bucket.until <= now) {
+    if (loginAttempts.size >= 10_000) {
+      throw new HttpError(429, 'RATE_LIMITED', 'محاولات دخول كثيرة. حاول مجددًا لاحقًا.');
+    }
+    bucket = { count: 0, until: now + windowMs };
+    loginAttempts.set(key, bucket);
+  }
+  if (bucket.count >= limit) {
+    throw new HttpError(429, 'RATE_LIMITED', 'محاولات دخول كثيرة. حاول مجددًا لاحقًا.');
+  }
+  bucket.count += 1;
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, bucket] of loginAttempts) {
+    if (bucket.until <= now) loginAttempts.delete(key);
+  }
+  sessions.prune.run(now);
+  stopStreams(stream => stream.sessionExpiresAt <= now || !hasAccess(stream.user));
+}, 30_000).unref();
+
+function json(res, status, body) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(body));
+}
+
+async function readJson(req) {
+  if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+    throw new HttpError(415, 'UNSUPPORTED_TYPE', 'أرسل البيانات بتنسيق JSON.');
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > 16 * 1024) throw new HttpError(413, 'TOO_LARGE', 'حجم الطلب أكبر من الحد المسموح.');
+    chunks.push(chunk);
+  }
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    badInput('أرسل بيانات JSON صالحة.');
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) badInput('أرسل كائن JSON.');
+  return body;
+}
+
+async function signIn(req, res) {
+  checkOrigin(req);
+  const ip = clientIp(req);
+  limitLogin('ip:' + (ip || req.socket.remoteAddress), 120, 60_000);
+  const body = await readJson(req);
+  const email = emailAddress(body.email);
+  if (!['student', 'admin'].includes(body.role) ||
+      typeof body.password !== 'string' || body.password.length > 256) {
+    badInput('أدخل البريد الإلكتروني وكلمة المرور ونوع الحساب.');
+  }
+  limitLogin('email:' + email, 8, 5 * 60_000);
+  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  const passwordOk = await verifyPassword(body.password, user?.password ?? dummyPassword);
+  if (!user || !passwordOk || user.role !== body.role) {
+    throw new HttpError(401, 'INVALID_LOGIN', 'البريد الإلكتروني أو كلمة المرور غير صحيحة.');
+  }
+
+  // Password or access could have changed while scrypt was running.
+  const current = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  if (!current || current.password !== user.password) {
+    throw new HttpError(401, 'INVALID_LOGIN', 'البريد الإلكتروني أو كلمة المرور غير صحيحة.');
+  }
+  requireUser(current);
+  const active = current.role === 'student' && sessions.forEmail.get(email, Date.now());
+  if (active?.client_ip && (active.token_hash !== requestSessionHash(req) || active.client_ip !== ip)) {
+    revokeSessions(email);
+    res.setHeader('Set-Cookie', sessionCookie('', 0));
+    throw new HttpError(409, 'SESSION_CONFLICT', 'تم تسجيل الخروج من الجهازين. سجّل الدخول مجددًا من جهاز واحد.');
+  }
+  if (active?.client_ip) {
+    const session = sessions.find.get(active.token_hash, Date.now());
+    if (session) return json(res, 200, { user: publicUser(current), csrfToken: session.csrf_token });
+  }
+  if (current.role === 'student' && !ip) {
+    throw new HttpError(503, 'CLIENT_IP_UNAVAILABLE', 'تعذّر التحقق من عنوان الاتصال. حاول مجددًا لاحقًا.');
+  }
+  const token = randomBytes(32).toString('hex');
+  const csrfToken = randomBytes(32).toString('hex');
+  sessions.create.run(sessionHash(token), email, csrfToken, Date.now() + sessionLifetimeSeconds * 1000, ip);
+  stopStreams(stream => stream.email === email);
+  loginAttempts.delete('email:' + email);
+  res.setHeader('Set-Cookie', sessionCookie(token, sessionLifetimeSeconds));
+  json(res, 200, { user: publicUser(current), csrfToken });
+}
+
+function publicStudent(row) {
+  return {
+    email: row.email,
+    expiresAt: row.expires_at,
+    active: hasAccess(row),
+    createdAt: row.created_at,
+  };
+}
+
+function expiryDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    badInput('أدخل تاريخ انتهاء الاشتراك.');
+  }
+  const date = new Date(value + 'T00:00:00Z');
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value ||
+      value < todayInRiyadh.format()) {
+    badInput('اختر تاريخ اليوم أو تاريخًا لاحقًا.');
+  }
+  return value;
+}
+
+async function approveStudent(req, res) {
+  const body = await readJson(req);
+  const email = emailAddress(body.email);
+  const expiresAt = expiryDate(body.expiresAt);
+  let password;
+  if (body.password !== '' && body.password !== undefined) {
+    validateNewPassword(body.password);
+    password = await hashPassword(body.password);
+  }
+  requireUser(getSession(req), 'admin');
+  const existing = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  if (existing?.role === 'admin') {
+    throw new HttpError(409, 'EMAIL_IN_USE', 'هذا البريد الإلكتروني مرتبط بحساب مُدرّس.');
+  }
+  if (!existing && !password) validateNewPassword(body.password);
+  db.exec('BEGIN IMMEDIATE');
+  let student;
+  try {
+    student = db.prepare(`
+      INSERT INTO users (email, role, password, expires_at, created_at)
+      VALUES (?, 'student', ?, ?, ?)
+      ON CONFLICT(email) DO UPDATE SET
+        password = excluded.password,
+        expires_at = excluded.expires_at,
+        active = 1
+      RETURNING *
+    `).get(email, password ?? existing?.password, expiresAt, new Date().toISOString());
+    revokeSessions(email);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  json(res, existing ? 200 : 201, { student: publicStudent(student) });
+}
+
+async function revokeStudent(req, res) {
+  const body = await readJson(req);
+  const email = emailAddress(body.email);
+  if (body.active !== false) badInput('لتجديد اشتراك الطالب، أعد تفعيله.');
+  requireUser(getSession(req), 'admin');
+  db.exec('BEGIN IMMEDIATE');
+  let student;
+  try {
+    student = db.prepare(`
+      UPDATE users SET active = 0 WHERE role = 'student' AND email = ? RETURNING *
+    `).get(email);
+    if (!student) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على حساب الطالب.');
+    revokeSessions(email);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  json(res, 200, { student: publicStudent(student) });
+}
+
+function publicLecture(row) {
+  return {
+    id: row.id,
+    title: row.title_ar || 'محاضرة بلا عنوان',
+    description: row.description_ar,
+    subject: row.subject_ar,
+    durationMinutes: row.duration_minutes,
+    createdAt: row.created_at,
+    size: row.size,
+    mimeType: row.mime_type,
+  };
+}
+
+function lectureText(params, key, maxLength) {
+  const value = params.get(key)?.trim() || '';
+  if (value.length > maxLength) badInput('بيانات المحاضرة أطول من الحد المسموح.');
+  return value;
+}
+
+async function removeFile(file) {
+  try {
+    await unlink(file);
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('Could not remove a media file:', error.code);
+  }
+}
+
+function validVideoHeader(header, mime) {
+  return mime === 'video/mp4'
+    ? header.toString('ascii', 4, 8) === 'ftyp'
+    : header.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+}
+
+const uploading = new Set();
+
+async function uploadLecture(req, res, params, session) {
+  const mime = req.headers['content-type']?.split(';')[0].trim().toLowerCase();
+  if (mime !== 'video/mp4' && mime !== 'video/webm') {
+    throw new HttpError(415, 'UNSUPPORTED_TYPE', 'ارفع فيديو بتنسيق MP4 أو WebM.');
+  }
+  if (Number(req.headers['content-length']) > maxVideoBytes) {
+    throw new HttpError(413, 'TOO_LARGE', 'الحد الأقصى لحجم الفيديو ٦٠٠ ميبيبايت.');
+  }
+
+  const title = lectureText(params, 'title', 160);
+  const description = lectureText(params, 'description', 2_000);
+  const subject = lectureText(params, 'subject', 100);
+  if (!title) badInput('أدخل عنوان المحاضرة.');
+  const durationValue = params.get('durationMinutes')?.trim();
+  const duration = durationValue ? Number(durationValue) : null;
+  if (duration !== null && (!Number.isInteger(duration) || duration < 1 || duration > 1_440)) {
+    badInput('أدخل مدة بين دقيقة واحدة و١٤٤٠ دقيقة.');
+  }
+  if (uploading.has(session.email)) {
+    throw new HttpError(409, 'UPLOAD_IN_PROGRESS', 'انتظر حتى يكتمل الرفع الحالي.');
+  }
+
+  const id = randomUUID();
+  const pending = resolve(mediaDir, id + '.part');
+  const destination = resolve(mediaDir, id);
+  uploading.add(session.email);
+  let finalFileCreated = false;
+  let lectureSaved = false;
+  try {
+    const file = await open(pending, 'wx', 0o600);
+    let size = 0;
+    const header = Buffer.alloc(8);
+    try {
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        if (size < header.length) chunk.copy(header, size, 0, header.length - size);
+        size += chunk.length;
+        if (size > maxVideoBytes) {
+          throw new HttpError(413, 'TOO_LARGE', 'الحد الأقصى لحجم الفيديو ٦٠٠ ميبيبايت.');
+        }
+        if (size >= header.length && size - chunk.length < header.length && !validVideoHeader(header, mime)) {
+          throw new HttpError(415, 'UNSUPPORTED_TYPE', 'الملف لا يطابق تنسيق الفيديو المحدد.');
+        }
+        await file.writeFile(chunk);
+      }
+      if (size < header.length) badInput('ملف الفيديو المرفوع فارغ أو غير مكتمل.');
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await rename(pending, destination);
+    finalFileCreated = true;
+    requireUser(getSession(req), 'admin');
+    const lecture = db.prepare(`
+      INSERT INTO lectures (
+        id, title_en, title_ar, description_en, description_ar, subject_en, subject_ar,
+        duration_minutes, created_at, size, mime_type
+      ) VALUES (?, '', ?, '', ?, '', ?, ?, ?, ?, ?) RETURNING *
+    `).get(id, title, description, subject,
+      duration, new Date().toISOString(), size, mime);
+    lectureSaved = true;
+    json(res, 201, { lecture: publicLecture(lecture) });
+  } finally {
+    if (!finalFileCreated) await removeFile(pending);
+    if (finalFileCreated && !lectureSaved) await removeFile(destination);
+    uploading.delete(session.email);
+  }
+}
+
+function parseRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header);
+  if (!match || (!match[1] && !match[2])) return null;
+  if (!match[1]) {
+    const length = BigInt(match[2]);
+    if (length === 0n) return null;
+    return { start: length >= BigInt(size) ? 0 : size - Number(length), end: size - 1 };
+  }
+  const start = BigInt(match[1]);
+  const end = match[2] ? BigInt(match[2]) : BigInt(size - 1);
+  if (start >= BigInt(size) || end < start) return null;
+  return { start: Number(start), end: end >= BigInt(size) ? size - 1 : Number(end) };
+}
+
+async function streamLecture(req, res, id) {
+  const row = db.prepare('SELECT size, mime_type FROM lectures WHERE id = ?').get(id);
+  if (!row) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المحاضرة.');
+  const path = resolve(mediaDir, id);
+  let file;
+  try {
+    file = await open(path, 'r');
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new HttpError(404, 'NOT_FOUND', 'ملف الفيديو غير متاح.');
+    }
+    throw error;
+  }
+  try {
+    const session = requireUser(getSession(req));
+    if (!db.prepare('SELECT 1 FROM lectures WHERE id = ?').get(id)) {
+      throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المحاضرة.');
+    }
+    const rangeHeader = req.headers.range;
+    const range = rangeHeader ? parseRange(rangeHeader, row.size) : undefined;
+    const headers = {
+      'Content-Type': row.mime_type,
+      'Accept-Ranges': 'bytes',
+      'Content-Disposition': 'inline',
+    };
+    if (rangeHeader && !range) {
+      res.writeHead(416, { ...headers, 'Content-Range': 'bytes */' + row.size });
+      res.end();
+      return;
+    }
+    if (range) {
+      headers['Content-Range'] = 'bytes ' + range.start + '-' + range.end + '/' + row.size;
+      headers['Content-Length'] = range.end - range.start + 1;
+    } else {
+      headers['Content-Length'] = row.size;
+    }
+    res.writeHead(range ? 206 : 200, headers);
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    const controller = new AbortController();
+    liveStreams.set(controller, {
+      lectureId: id,
+      email: session.email,
+      tokenHash: session.token_hash,
+      sessionExpiresAt: session.session_expires_at,
+      user: session,
+    });
+    try {
+      await pipeline(file.createReadStream(range), res, { signal: controller.signal });
+    } catch (error) {
+      if (error.code !== 'ERR_STREAM_PREMATURE_CLOSE' && error.name !== 'AbortError') throw error;
+    } finally {
+      liveStreams.delete(controller);
+    }
+  } finally {
+    await file.close();
+  }
+}
+
+const publicTypes = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+};
+
+async function servePublic(req, res, pathname) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'طريقة الطلب غير مسموح بها.');
+  }
+  const entry = /^\/(?:student\/?|admin\/?|instructor\/?|login\/?|dashboard\/?)?$/.test(pathname);
+  let target;
+  try {
+    target = resolve(publicDir, entry ? 'index.html' : '.' + decodeURIComponent(pathname));
+  } catch {
+    badInput('مسار الطلب غير صالح.');
+  }
+  const mime = publicTypes[extname(target)];
+  if (!target.startsWith(publicDir + sep) || !mime) {
+    throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على الصفحة.');
+  }
+  let file;
+  try {
+    target = await realpath(target);
+    if (!target.startsWith(publicRoot + sep)) {
+      throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على الصفحة.');
+    }
+    file = await stat(target);
+  } catch (error) {
+    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+  }
+  if (!file?.isFile()) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على الصفحة.');
+  res.writeHead(200, { 'Content-Type': mime, 'Content-Length': file.size });
+  if (req.method === 'HEAD') {
+    res.end();
+  } else {
+    await pipeline(createReadStream(target), res);
+  }
+}
+
+async function route(req, res) {
+  const url = new URL(req.url, 'http://localhost');
+  const { pathname, searchParams } = url;
+  const method = req.method;
+  if (!pathname.startsWith('/api/')) return servePublic(req, res, pathname);
+  if (method === 'POST' && pathname === '/api/login') return signIn(req, res);
+
+  const session = getSession(req);
+  if (method === 'GET' && pathname === '/api/session') {
+    return json(res, 200, session && hasAccess(session)
+      ? { user: publicUser(session), csrfToken: session.csrf_token }
+      : { user: null, csrfToken: null });
+  }
+  if (method === 'POST' && pathname === '/api/logout') {
+    checkOrigin(req);
+    if (session) {
+      requireCsrf(req, session);
+      sessions.delete.run(session.token_hash);
+      stopStreams(stream => stream.tokenHash === session.token_hash);
+    }
+    res.setHeader('Set-Cookie', sessionCookie('', 0));
+    res.writeHead(204).end();
+    return;
+  }
+  if (pathname === '/api/students') {
+    requireUser(session, 'admin');
+    if (method === 'GET') {
+      const students = db.prepare("SELECT * FROM users WHERE role = 'student' ORDER BY email").all();
+      return json(res, 200, { students: students.map(publicStudent) });
+    }
+    requireCsrf(req, session);
+    if (method === 'POST') return approveStudent(req, res);
+    if (method === 'PATCH') return revokeStudent(req, res);
+  }
+  if (pathname === '/api/lectures') {
+    requireUser(session);
+    if (method === 'GET') {
+      const lectures = db.prepare('SELECT * FROM lectures ORDER BY created_at DESC, id DESC').all();
+      return json(res, 200, { lectures: lectures.map(publicLecture) });
+    }
+    if (method === 'POST') {
+      requireUser(session, 'admin');
+      requireCsrf(req, session);
+      return uploadLecture(req, res, searchParams, session);
+    }
+  }
+  const lectureMatch = /^\/api\/lectures\/([a-f0-9-]{36})(\/video)?$/.exec(pathname);
+  if (lectureMatch) {
+    const [, id, video] = lectureMatch;
+    if (video && (method === 'GET' || method === 'HEAD')) {
+      requireUser(session);
+      const destination = req.headers['sec-fetch-dest'];
+      if (destination === 'document' || destination === 'iframe' ||
+          req.headers['sec-fetch-site'] === 'cross-site') {
+        throw new HttpError(403, 'FORBIDDEN', 'افتح الفيديو من مكتبة المحاضرات.');
+      }
+      return streamLecture(req, res, id);
+    }
+    if (!video && method === 'DELETE') {
+      requireUser(session, 'admin');
+      requireCsrf(req, session);
+      const { changes } = db.prepare('DELETE FROM lectures WHERE id = ?').run(id);
+      if (!changes) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المحاضرة.');
+      stopStreams(stream => stream.lectureId === id);
+      await removeFile(resolve(mediaDir, id));
+      res.writeHead(204).end();
+      return;
+    }
+  }
+  throw new HttpError(404, 'NOT_FOUND', 'مسار الطلب غير موجود.');
+}
+
+const server = createServer({ maxHeaderSize: 64 * 1024, requestTimeout: 30 * 60_000 }, async (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+    "object-src 'none'",
+    "form-action 'self'",
+    "img-src 'self' data:",
+    "style-src 'self' 'unsafe-inline'",
+  ].join('; '));
+  try {
+    await route(req, res);
+  } catch (error) {
+    if (res.headersSent || res.destroyed) {
+      if (!res.destroyed) res.destroy();
+      if (error.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error(error);
+      return;
+    }
+    if (!req.complete) res.setHeader('Connection', 'close');
+    if (error instanceof HttpError) {
+      json(res, error.status, { error: error.message, code: error.code });
+    } else if (error.code === 'ENOSPC') {
+      json(res, 507, { error: 'مساحة تخزين الفيديوهات ممتلئة.', code: 'INSUFFICIENT_STORAGE' });
+    } else {
+      console.error(error);
+      json(res, 500, { error: 'حدث خطأ غير متوقع في الخادم.', code: 'INTERNAL_ERROR' });
+    }
+  }
+});
+
+server.listen(port, host, () => {
+  console.log('LEC Web listening on ' + host + ':' + server.address().port);
+});

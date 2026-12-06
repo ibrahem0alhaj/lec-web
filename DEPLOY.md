@@ -1,0 +1,55 @@
+# Deploy The Lecture Room
+
+Use one Linux VPS with Docker and Docker Compose. The application, SQLite database, and videos can share the server's persistent disk. Start with at least 25 GB of disk and check how much space remains after installing the OS and Docker. For 20 lectures at 0.5 GB each, one full viewing per student across 50 students would use about 500 GB of outbound traffic. Check the plan includes enough transfer for repeat viewing.
+
+## Connect the domain and server
+
+1. Provision a VPS with a public IP address and an SSH account. Allow inbound TCP ports 80 and 443 for the website.
+2. Register your domain and create an `A` record pointing to the server's IPv4 address. Add an `AAAA` record only if you configure the server for IPv6. Use DNS-only mode if your DNS provider offers an HTTP proxy, so the server can see each student's connection IP.
+3. On the server, clone the repository and enter its directory. For a private GitHub repository, use a read-only deploy key or another authorized Git credential stored on the server.
+
+## Start the app
+
+Create a `.env` file in the checkout with only the public hostname:
+
+```ini
+DOMAIN=lectures.example.com
+```
+
+Then run these commands in Bash:
+
+```bash
+docker compose build app
+docker compose up -d caddy
+
+read -r -p 'Instructor email: ' ADMIN_EMAIL
+read -r -s -p 'Instructor password: ' ADMIN_PASSWORD
+printf '\n'
+ADMIN_EMAIL="$ADMIN_EMAIL" ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+  docker compose run --rm --no-deps -e ADMIN_EMAIL -e ADMIN_PASSWORD \
+  app node server.mjs --initialize
+unset ADMIN_EMAIL ADMIN_PASSWORD
+
+docker compose up -d app
+docker compose ps
+```
+
+Use a new password at least 12 characters long. The initialization command creates the instructor in the database. Credentials are supplied to the one-time command. Caddy requests an HTTPS certificate once DNS points to the VPS and ports 80 and 443 are reachable.
+
+Open your domain for student sign-in and `/admin` for instructor sign-in. Upload a sample and verify student playback and access revocation before sharing the domain.
+
+## Data and updates
+
+The `lectures` Docker volume holds the database and video files. It persists across container rebuilds and restarts. Keep backups off the VPS. The volume is removed by `docker compose down --volumes`.
+
+For a consistent backup, briefly stop the app. In the same Bash session and directory, run:
+
+```bash
+umask 077
+docker compose stop app
+docker compose run --rm --no-deps -T app \
+  tar -C /var/lib/lec-web -czf - . > "../lec-web-$(date +%F-%H%M%S).tar.gz"
+docker compose up -d app
+```
+
+Copy the archive to private backup storage. After pulling an update, run `docker compose up -d --build` from the checkout.

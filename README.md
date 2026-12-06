@@ -1,0 +1,35 @@
+# The Lecture Room
+
+An Arabic-language website for selling access to recorded university lectures. The instructor collects payments in person, creates individual student logins by email, and sets an access end date. The app uses Node.js 24 and SQLite and has no external package dependencies.
+
+## Start the site
+
+From this directory, run:
+
+```sh
+npm ci
+read -r -p "Instructor email: " ADMIN_EMAIL
+read -r -s -p "Instructor password: " ADMIN_PASSWORD
+printf '\n'
+ADMIN_EMAIL="$ADMIN_EMAIL" ADMIN_PASSWORD="$ADMIN_PASSWORD" npm start
+```
+
+Use a unique instructor password of at least 12 characters. The bootstrap credentials create the first instructor account in the database. Subsequent launches can run `npm start` using the same data directory.
+
+- Open `/admin` for instructor sign-in. After a student pays, enter their email, set a unique password, choose an expiry date, and share their login privately. Access lasts through that date in Riyadh time. The site does not send emails or collect payments. You can revoke access from the instructor dashboard.
+- Open `/student` for student sign-in. Active students can watch the published lecture catalog. Renew a student by updating their expiry date at the start of a new semester. Every active student has access to the same catalog.
+- Upload a browser-compatible MP4 or WebM file. MP4 encoded with H.264 video and AAC audio is a good default for students using phones. Files stream with byte-range requests so students can seek. Playback starts in the browser without uploading a separate copy to YouTube.
+
+Run `npm test` for the access-control and playback smoke test.
+
+## Host it for students
+
+[Deploy with Docker Compose and Caddy](DEPLOY.md) for HTTPS, private persistent video storage, and backups.
+
+Set `DATA_DIR` to a private persistent volume and include the database and videos in backups. Set `PUBLIC_ORIGIN` to the exact public HTTPS origin and terminate HTTPS at the hosting platform or reverse proxy. Configure any reverse proxy to allow uploads up to 600 MiB, allow up to 30 minutes for slower uploads, allow request lines up to 64 KiB for lecture metadata, and avoid caching authenticated media. Set `PORT` if your host needs a value other than 3000.
+
+The app checks the session and student access on every video or byte-range request. When a student signs in with valid credentials from another browser or IP while a session is active, the app ends the old session and rejects the new sign-in. Afterward, the student can sign in again from one browser. A network change during playback also ends the session if the request's IP changes.
+
+For deployments behind a reverse proxy, configure the proxy to overwrite `X-Real-IP` with the verified client address and list only its direct peer IP addresses in the comma-separated `TRUSTED_PROXY_IPS` setting. The app ignores that header from untrusted peers. Without that setting it uses the direct connection address, which can be the proxy address shared by multiple viewers. Videos live outside the public asset directory. A signed-in viewer can still record or copy what they can play. The website does not provide DRM.
+
+[YouTube visibility settings](https://support.google.com/youtube/answer/157177) do not match the website's access rules. Unlisted links can be forwarded, and private videos require separate access through Google accounts. This build uses the private volume. The estimated library is about 10 GB, and 50 students watching it once could transfer about 500 GB. Check the host's bandwidth allowance. A future private object storage integration could use [Cloudflare R2](https://developers.cloudflare.com/r2/pricing/) behind the same session checks.

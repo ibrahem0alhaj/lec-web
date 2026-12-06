@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { DatabaseSync } from 'node:sqlite';
+
+test('lecture bytes require an active student session or an instructor session', async (t) => {
+  const mediaDirectory = await mkdtemp(join(tmpdir(), 'lec-web-test-'));
+  const freePort = createServer();
+  freePort.listen(0, '127.0.0.1');
+  await once(freePort, 'listening');
+  const { port } = freePort.address();
+  await new Promise((resolve) => freePort.close(resolve));
+
+  const adminEmail = 'teacher@example.test';
+  const studentEmail = 'student@example.test';
+  const server = spawn(process.execPath, ['server.mjs'], {
+    cwd: new URL('../', import.meta.url),
+    env: {
+      ...process.env,
+      HOST: '127.0.0.1',
+      PORT: String(port),
+      DATA_DIR: mediaDirectory,
+      PUBLIC_ORIGIN: '',
+      COOKIE_SECURE: '0',
+      TRUSTED_PROXY_IPS: '127.0.0.1',
+      ADMIN_EMAIL: adminEmail,
+      ADMIN_PASSWORD: 'test-instructor-password',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  server.stdout.on('data', (data) => { output += data; });
+  server.stderr.on('data', (data) => { output += data; });
+  t.after(async () => {
+    if (server.exitCode === null && server.signalCode === null) {
+      server.kill();
+      await once(server, 'exit');
+    }
+    await rm(mediaDirectory, { recursive: true, force: true });
+  });
+
+  const base = 'http://127.0.0.1:' + port;
+  const get = (path, options) => fetch(base + path, {
+    ...options, headers: { 'X-Real-IP': '192.0.2.10', ...options?.headers },
+  });
+  let ready = false;
+  for (let attempt = 0; attempt < 60 && server.exitCode === null; attempt++) {
+    try {
+      ready = (await get('/api/session')).ok;
+      if (ready) break;
+    } catch {
+      await delay(50);
+    }
+  }
+  assert.ok(ready, output);
+
+  const json = { 'Content-Type': 'application/json' };
+  const login = async (email, role) => {
+    const response = await get('/api/login', {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ email, password: 'test-' + (role === 'admin' ? 'instructor' : 'student') + '-password', role }),
+    });
+    assert.equal(response.status, 200);
+    const { user, csrfToken } = await response.json();
+    assert.equal(user.role, role);
+    return { Cookie: response.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': csrfToken };
+  };
+
+  const instructor = await login(adminEmail, 'admin');
+  const grant = (email, expiresAt) => ({
+    method: 'POST',
+    headers: { ...instructor, ...json },
+    body: JSON.stringify({ email, expiresAt, password: 'test-student-password' }),
+  });
+  const expiry = new Date(Date.now() + 86400_000 * 30).toISOString().slice(0, 10);
+  assert.ok((await get('/api/students', grant(studentEmail, expiry))).ok);
+  const student = await login(studentEmail, 'student');
+  assert.equal((await get('/api/students', { headers: student })).status, 403);
+  const withoutCsrf = await get('/api/students', { ...grant(studentEmail, expiry), headers: { ...json, Cookie: instructor.Cookie } });
+  assert.equal(withoutCsrf.status, 403);
+
+  // A minimal MP4 file-type box suffices to exercise the byte-range route.
+  const video = Buffer.from('000000186674797069736f6d0000020069736f6d6d703431', 'hex');
+  const query = new URLSearchParams({ title: 'محاضرة تجريبية', subject: 'رياضيات', description: 'وصف المحاضرة', durationMinutes: '1' });
+  const upload = await get('/api/lectures?' + query, {
+    method: 'POST',
+    headers: { ...instructor, 'Content-Type': 'video/mp4' },
+    body: video,
+  });
+  assert.ok(upload.ok, await upload.text());
+  const catalog = await get('/api/lectures', { headers: student });
+  assert.equal(catalog.status, 200);
+  const { lectures } = await catalog.json();
+  assert.equal(lectures.length, 1);
+  assert.equal(lectures[0].title, 'محاضرة تجريبية');
+  assert.equal(lectures[0].subject, 'رياضيات');
+  assert.equal(lectures[0].description, 'وصف المحاضرة');
+  assert.ok(!Object.keys(lectures[0]).some(key => /(?:En|Ar)$/.test(key)));
+  const media = '/api/lectures/' + lectures[0].id + '/video';
+
+  const legacyData = new DatabaseSync(join(mediaDirectory, 'lec-web.sqlite'));
+  legacyData.prepare("UPDATE lectures SET title_en = ?, title_ar = '' WHERE id = ?")
+    .run('Legacy title', lectures[0].id);
+  legacyData.close();
+  const legacyCatalog = await get('/api/lectures', { headers: student });
+  assert.equal((await legacyCatalog.json()).lectures[0].title, 'محاضرة بلا عنوان');
+
+  assert.equal((await get(media)).status, 401);
+  const directNavigation = await get(media, { headers: { ...student, 'Sec-Fetch-Dest': 'document' } });
+  assert.equal(directNavigation.status, 403);
+  const playback = await get(media, { headers: { ...student, Range: 'bytes=4-7' } });
+  assert.equal(playback.status, 206);
+  assert.equal(playback.headers.get('content-range'), 'bytes 4-7/' + video.length);
+  assert.match(playback.headers.get('cache-control'), /no-store/);
+  assert.equal(await playback.text(), 'ftyp');
+
+  const logout = await get('/api/logout', { method: 'POST', headers: student });
+  assert.ok(logout.ok);
+  assert.equal((await get(media, { headers: student })).status, 401);
+
+  const firstSession = await login(studentEmail, 'student');
+  const attemptStudentLogin = (password, auth = {}) => get('/api/login', {
+    method: 'POST',
+    headers: { ...json, ...auth },
+    body: JSON.stringify({ email: studentEmail, password, role: 'student' }),
+  });
+  assert.equal((await attemptStudentLogin('wrong-password')).status, 401);
+  assert.equal((await attemptStudentLogin('test-student-password', firstSession)).status, 200);
+  const conflict = await attemptStudentLogin('test-student-password');
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).code, 'SESSION_CONFLICT');
+  assert.match(conflict.headers.get('set-cookie'), /Max-Age=0/);
+  assert.equal((await get(media, { headers: firstSession })).status, 401);
+
+  const ipBoundSession = await login(studentEmail, 'student');
+  const changedIp = { ...ipBoundSession, 'X-Real-IP': '192.0.2.11' };
+  assert.equal((await get(media, { headers: changedIp })).status, 401);
+  assert.equal((await get(media, { headers: ipBoundSession })).status, 401);
+
+  const replacementSession = await login(studentEmail, 'student');
+  const ipConflict = await attemptStudentLogin('test-student-password', {
+    ...replacementSession, 'X-Real-IP': '192.0.2.11',
+  });
+  assert.equal(ipConflict.status, 409);
+  assert.equal((await get(media, { headers: replacementSession })).status, 401);
+  const recoveredSession = await login(studentEmail, 'student');
+  assert.equal((await get(media, { headers: recoveredSession, method: 'HEAD' })).status, 200);
+  const revoke = await get('/api/students', {
+    method: 'PATCH',
+    headers: { ...instructor, ...json },
+    body: JSON.stringify({ email: studentEmail, active: false }),
+  });
+  assert.ok(revoke.ok);
+  assert.ok([401, 403].includes((await get(media, { headers: recoveredSession })).status));
+});

@@ -1,0 +1,592 @@
+const translations = {
+  privateLibrary: 'مكتبة محاضرات خاصة',
+  email: 'البريد الإلكتروني',
+  password: 'كلمة المرور', passwordHint: 'أدخل كلمة المرور',
+  show: 'إظهار', hide: 'إخفاء', signIn: 'تسجيل الدخول', signingIn: 'جارٍ تسجيل الدخول…',
+  instructorLogin: 'دخول المُدرّس',
+  studentIntro: 'سجّل الدخول بالبريد الإلكتروني وكلمة المرور اللذين زوّدك بهما المُدرّس.',
+  adminIntro: 'سجّل الدخول لرفع المحاضرات وإدارة اشتراكات الفصل الدراسي.',
+  heroTitle: 'نفهم المواد الصعبة معًا.',
+  heroCopy: 'راجع محاضراتك الجامعية بالسرعة التي تناسبك طوال الفصل الدراسي.',
+  studentNote: 'يفعّل المُدرّس اشتراكك بعد الدفع.',
+  adminNote: 'هذه الصفحة مخصصة لحساب المُدرّس.',
+  library: 'مكتبة المحاضرات', semester: 'اشتراك الفصل الدراسي', accessUntil: 'الاشتراك ساري حتى {date}',
+  availableLectures: 'المحاضرات المتاحة', emptyLectures: 'لم تُنشر أي محاضرات بعد.',
+  instructorWorkspace: 'لوحة المُدرّس', adminHeading: 'أدِر محاضراتك وطلابك.',
+  adminSummary: 'ارفع المحاضرات وفعّل اشتراكات الطلاب بعد استلام الدفع.',
+  lectures: 'المحاضرات', students: 'الطلاب', upload: 'رفع محاضرة', uploading: 'جارٍ الرفع…',
+  uploadSuccess: 'تم رفع المحاضرة.', manageLectures: 'المحاضرات المنشورة', title: 'عنوان المحاضرة', description: 'الوصف',
+  subject: 'المادة', duration: 'المدة بالدقائق',
+  videoFile: 'ملف الفيديو', selectVideo: 'اختر ملف الفيديو', supportedFiles: 'اختر MP4 أو WebM بحجم لا يتجاوز 600 ميبيبايت. تنسيق MP4 مدعوم في متصفحات أكثر.',
+  approve: 'تفعيل اشتراك طالب', accountPassword: 'كلمة مرور الطالب', passwordLength: 'استخدم ١٢ حرفًا على الأقل وأرسل كلمة المرور للطالب بشكل خاص.',
+  expiry: 'الاشتراك ساري حتى', approveButton: 'حفظ الاشتراك', saving: 'جارٍ الحفظ…', approved: 'تم حفظ اشتراك الطالب.',
+  studentAccounts: 'حسابات الطلاب', noStudents: 'لم تُضف أي حسابات طلاب بعد.',
+  edit: 'تعديل', editStudent: 'تعديل اشتراك الطالب', newPassword: 'كلمة مرور جديدة',
+  keepPassword: 'اترك الحقل فارغًا للإبقاء على كلمة مرور الطالب الحالية.',
+  cancel: 'إلغاء', revoke: 'إيقاف', revokeConfirm: 'هل تريد إيقاف اشتراك {email}؟',
+  revoked: 'تم إيقاف اشتراك الطالب.', active: 'نشط', inactive: 'غير نشط',
+  close: 'إغلاق', play: 'تشغيل {title}', preview: 'تشغيل', remove: 'حذف',
+  removeConfirm: 'هل تريد حذف محاضرة «{title}» نهائيًا؟', removed: 'تم حذف المحاضرة.',
+  length: '{count} دقيقة', loading: 'جارٍ التحميل…', retry: 'حاول مجددًا',
+  failed: 'حدث خطأ. حاول مرة أخرى.', invalidLogin: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+  expired: 'اشتراكك غير نشط. تواصل مع المُدرّس.',
+  rateLimit: 'محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.',
+  sessionConflict: 'تم تسجيل الخروج من الجهازين. سجّل الدخول مجددًا من جهاز واحد.',
+  sessionEnded: 'انتهت جلسة المشاهدة. سجّل الدخول مجددًا من جهاز واحد.',
+  clientIpUnavailable: 'تعذّر التحقق من عنوان الاتصال. حاول مجددًا لاحقًا.',
+  forbidden: 'لا تملك صلاحية تنفيذ هذا الإجراء.',
+  required: 'سجّل الدخول للمتابعة.', tooLarge: 'اختر ملفًا بحجم 600 ميبيبايت أو أقل.',
+  wrongType: 'اختر فيديو بتنسيق MP4 أو WebM.',
+  playbackError: 'تعذّر تشغيل المحاضرة. تأكد من صلاحية اشتراكك أو تواصل مع المُدرّس.',
+  videoFallback: 'يجب أن يدعم المتصفح تشغيل الفيديو لعرض هذه المحاضرة.',
+  invalidField: 'تحقّق من هذه الخانة.', needsTitle: 'أدخل عنوان المحاضرة.'
+}
+
+const errorKeys = {
+  INVALID_LOGIN: 'invalidLogin',
+  SESSION_CONFLICT: 'sessionConflict',
+  CLIENT_IP_UNAVAILABLE: 'clientIpUnavailable',
+  ACCESS_INACTIVE: 'expired',
+  RATE_LIMITED: 'rateLimit',
+  FORBIDDEN: 'forbidden',
+  AUTH_REQUIRED: 'required',
+  TOO_LARGE: 'tooLarge',
+  UNSUPPORTED_TYPE: 'wrongType'
+}
+
+const state = {
+  role: /^\/(?:admin|instructor)\/?$/.test(location.pathname) ? 'admin' : 'student',
+  session: null,
+  tab: 'lectures',
+  lectures: [],
+  students: [],
+  editing: null,
+  notice: null
+}
+
+const main = document.querySelector('#main')
+const instructorLink = document.querySelector('#instructor-link')
+const signOut = document.querySelector('#sign-out')
+
+function t(key, values = {}) {
+  return translations[key].replace(/\{(\w+)\}/g, (_, name) => values[name])
+}
+
+function escapeHTML(value) {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[character])
+}
+
+const word = (key, values) => escapeHTML(t(key, values))
+
+function dateLabel(value) {
+  if (!value) return ''
+  const date = new Date(String(value).slice(0, 10) + 'T12:00:00Z')
+  if (Number.isNaN(date.valueOf())) return ''
+  return new Intl.DateTimeFormat('ar-SA-u-ca-gregory', {
+    dateStyle: 'long', timeZone: 'UTC'
+  }).format(date)
+}
+
+function today() {
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).format(new Date())
+}
+
+async function request(path, { method = 'GET', data } = {}) {
+  const headers = {}
+  if (method !== 'GET' && state.session?.csrfToken) headers['X-CSRF-Token'] = state.session.csrfToken
+  if (data) headers['Content-Type'] = 'application/json'
+  const response = await fetch(path, { method, headers, body: data ? JSON.stringify(data) : undefined })
+  const result = response.status === 204 ? null : await response.json()
+  if (!response.ok) throw Object.assign(new Error(result?.error), { code: result?.code, status: response.status })
+  return result
+}
+
+function setNotice(element, message, success = false) {
+  if (!element) return
+  element.classList.toggle('success', success)
+  element.textContent = message
+}
+
+function errorText(error) {
+  return t(errorKeys[error.code] || (error.status === 413 ? 'tooLarge' : error.status === 415 ? 'wrongType' : 'failed'))
+}
+
+function renderShell() {
+  signOut.hidden = !state.session?.user
+  instructorLink.hidden = state.role === 'admin' || Boolean(state.session?.user)
+}
+
+function authTemplate() {
+  const admin = state.role === 'admin'
+  return `
+    <div class="auth ${admin ? 'auth--instructor' : 'auth--student'}">
+      ${admin ? `<section class="auth-art" aria-label="${word('privateLibrary')}">
+        <p class="kicker art-kicker">${word('privateLibrary')}</p>
+        <h2 class="art-title">${word('heroTitle')}</h2>
+        <p class="art-caption">${word('heroCopy')}</p>
+      </section>` : ''}
+      <section class="auth-content" aria-labelledby="login-heading">
+        <h1 id="login-heading">${word(admin ? 'instructorLogin' : 'signIn')}</h1>
+        <p class="intro">${word(admin ? 'adminIntro' : 'studentIntro')}</p>
+        <form id="login-form">
+          <label class="field">
+            ${word('email')}
+            <input type="email" name="email" autocomplete="username" maxlength="254" required>
+          </label>
+          <label class="field" for="login-password">${word('password')}
+            <span class="password-field">
+              <input id="login-password" type="password" name="password" autocomplete="current-password" maxlength="256" placeholder="${word('passwordHint')}" required>
+              <button class="password-toggle" type="button" id="password-toggle" aria-controls="login-password" aria-pressed="false">${word('show')}</button>
+            </span>
+          </label>
+          <p class="notice" id="login-notice" role="status"></p>
+          <button type="submit" class="primary">${word('signIn')}</button>
+        </form>
+        <p class="auth-note"><span class="lock" aria-hidden="true"></span>${word(admin ? 'adminNote' : 'studentNote')}</p>
+      </section>
+    </div>`
+}
+
+function lectureCards() {
+  if (!state.lectures.length) return `<p class="empty">${word('emptyLectures')}</p>`
+  return `<div class="card-grid">${state.lectures.map(lecture => {
+    const title = lecture.title
+    const parts = [lecture.subject, lecture.durationMinutes && t('length', { count: lecture.durationMinutes })].filter(Boolean)
+    return `
+      <article class="lecture-card">
+        <button class="lecture-open" type="button" data-play="${escapeHTML(lecture.id)}" aria-label="${word('play', { title })}"><span class="play-icon" aria-hidden="true"></span></button>
+        <div class="lecture-body">
+          ${parts.length ? `<p class="lecture-meta" dir="auto">${escapeHTML(parts.join(' · '))}</p>` : ''}
+          <h3 dir="auto">${escapeHTML(title)}</h3>
+          ${lecture.description ? `<p class="lecture-description" dir="auto">${escapeHTML(lecture.description)}</p>` : ''}
+        </div>
+      </article>`
+  }).join('')}</div>`
+}
+
+function studentTemplate() {
+  const expiresAt = state.session.user.expiresAt
+  return `
+    <div class="workspace">
+      <header class="workspace-header student-header">
+        <p class="kicker">${word('semester')}</p>
+        <h1>${word('library')}</h1>
+        ${expiresAt ? `<p class="intro">${word('accessUntil', { date: dateLabel(expiresAt) })}</p>` : ''}
+      </header>
+      <section aria-labelledby="lecture-heading">
+        <h2 id="lecture-heading">${word('availableLectures')}</h2>
+        ${lectureCards()}
+      </section>
+      ${dialogTemplate()}
+    </div>`
+}
+
+function adminLectures() {
+  const items = state.lectures.map(lecture => `
+    <li>
+      <div class="item-details">
+        <strong dir="auto">${escapeHTML(lecture.title)}</strong>
+        ${lecture.subject ? `<small dir="auto">${escapeHTML(lecture.subject)}</small>` : ''}
+      </div>
+      <div class="item-actions">
+        <button type="button" class="text-button" data-play="${escapeHTML(lecture.id)}">${word('preview')}</button>
+        <button type="button" class="text-button danger" data-remove="${escapeHTML(lecture.id)}">${word('remove')}</button>
+      </div>
+    </li>`).join('')
+  return `
+    <div class="admin-grid">
+      <section class="panel" aria-labelledby="upload-heading">
+        <h2 id="upload-heading">${word('upload')}</h2>
+        <form id="upload-form">
+          <label class="field">${word('title')}<input name="title" maxlength="160" required></label>
+          <label class="field">${word('subject')}<input name="subject" maxlength="100"></label>
+          <label class="field">${word('description')}<textarea name="description" maxlength="2000"></textarea></label>
+          <label class="field">${word('duration')}<input type="number" name="durationMinutes" min="1" max="1440" step="1"></label>
+          <label class="field">${word('videoFile')}
+            <span class="file-picker">
+              <span aria-hidden="true">${word('selectVideo')}</span>
+              <input type="file" name="video" aria-label="${word('videoFile')}" accept="video/mp4,video/webm,.mp4,.webm" required>
+            </span>
+            <small>${word('supportedFiles')}</small>
+          </label>
+          <button type="submit" class="primary">${word('upload')}</button>
+          <progress id="upload-progress" max="100" aria-label="${word('uploading')}" hidden></progress>
+          <p id="upload-notice" class="notice" role="status"></p>
+        </form>
+      </section>
+      <section aria-labelledby="manage-lectures-heading">
+        <h2 id="manage-lectures-heading">${word('manageLectures')}</h2>
+        ${items ? `<ul class="manage-list">${items}</ul>` : `<p class="empty">${word('emptyLectures')}</p>`}
+      </section>
+    </div>`
+}
+
+function adminStudents() {
+  const editing = state.editing
+  const items = state.students.map(student => `
+    <li>
+      <div class="item-details">
+        <strong dir="ltr">${escapeHTML(student.email)}</strong>
+        <small>${word(student.active ? 'active' : 'inactive')}${student.expiresAt ? ' · ' + word('accessUntil', { date: dateLabel(student.expiresAt) }) : ''}</small>
+      </div>
+      <div class="item-actions">
+        <button type="button" class="text-button" data-edit="${escapeHTML(student.email)}">${word('edit')}</button>
+        ${student.active ? `<button type="button" class="text-button danger" data-revoke="${escapeHTML(student.email)}">${word('revoke')}</button>` : ''}
+      </div>
+    </li>`).join('')
+  return `
+    <div class="admin-grid">
+      <section class="panel" aria-labelledby="approve-heading">
+        <h2 id="approve-heading">${word(editing ? 'editStudent' : 'approve')}</h2>
+        <form id="approval-form">
+          <label class="field">${word('email')}
+            <input type="email" name="email" value="${escapeHTML(editing?.email)}" autocomplete="off" maxlength="254" required ${editing ? 'readonly' : ''}>
+          </label>
+          <label class="field">${word(editing ? 'newPassword' : 'accountPassword')}
+            <input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="256" ${editing ? '' : 'required'}>
+            <small>${word(editing ? 'keepPassword' : 'passwordLength')}</small>
+          </label>
+          <label class="field">${word('expiry')}
+            <input type="date" name="expiresAt" min="${escapeHTML(today())}" value="${escapeHTML(editing?.expiresAt?.slice(0, 10))}" required>
+          </label>
+          <button type="submit" class="primary">${word('approveButton')}</button>
+          ${editing ? `<button type="button" class="secondary" id="cancel-edit">${word('cancel')}</button>` : ''}
+          <p id="approval-notice" class="notice" role="status"></p>
+        </form>
+      </section>
+      <section aria-labelledby="student-accounts-heading">
+        <h2 id="student-accounts-heading">${word('studentAccounts')}</h2>
+        ${items ? `<ul class="manage-list">${items}</ul>` : `<p class="empty">${word('noStudents')}</p>`}
+      </section>
+    </div>`
+}
+
+function dialogTemplate() {
+  return `
+    <dialog id="player-dialog" aria-labelledby="player-title">
+      <div class="dialog-heading">
+        <h2 id="player-title" dir="auto"></h2>
+        <button class="secondary" type="button" id="close-player">${word('close')}</button>
+      </div>
+      <div class="player-frame">
+        <video controls playsinline controlslist="nodownload noremoteplayback nofullscreen" disablepictureinpicture disableremoteplayback preload="metadata">${word('videoFallback')}</video>
+        ${state.session.user.role === 'student' ? `<span class="watermark" dir="ltr" aria-hidden="true">${escapeHTML(state.session.user.email)}</span>` : ''}
+      </div>
+      <p class="notice" id="player-notice" role="status"></p>
+    </dialog>`
+}
+
+function adminTemplate() {
+  return `
+    <div class="workspace">
+      <header class="workspace-header">
+        <p class="kicker">${word('instructorWorkspace')}</p>
+        <h1>${word('adminHeading')}</h1>
+        <p class="intro">${word('adminSummary')}</p>
+      </header>
+      <nav class="tabs" aria-label="${word('instructorWorkspace')}">
+        <button type="button" data-tab="lectures" aria-pressed="${state.tab === 'lectures'}">${word('lectures')}</button>
+        <button type="button" data-tab="students" aria-pressed="${state.tab === 'students'}">${word('students')}</button>
+      </nav>
+      <p class="notice" id="admin-notice" role="status"></p>
+      ${state.tab === 'lectures' ? adminLectures() : adminStudents()}
+      ${dialogTemplate()}
+    </div>`
+}
+
+function render() {
+  renderShell()
+  const user = state.session?.user
+  if (!user) {
+    main.innerHTML = authTemplate()
+    return
+  }
+  main.innerHTML = user.role === 'admin' ? adminTemplate() : studentTemplate()
+  if (state.notice) setNotice(document.querySelector('#admin-notice'), t(state.notice), true)
+  const dialog = document.querySelector('#player-dialog')
+  const video = dialog.querySelector('video')
+  dialog.addEventListener('close', () => {
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+  })
+  video.addEventListener('contextmenu', event => { event.preventDefault() })
+  video.addEventListener('error', () => {
+    if (dialog.open) setNotice(document.querySelector('#player-notice'), t('playbackError'))
+  })
+}
+
+async function loadData() {
+  const user = state.session?.user
+  if (!user) return
+  if (user.role === 'admin' && state.tab === 'students') {
+    state.students = (await request('/api/students')).students
+  } else {
+    state.lectures = (await request('/api/lectures')).lectures
+  }
+}
+
+async function initialize() {
+  renderShell()
+  main.innerHTML = `<div class="workspace"><p role="status">${word('loading')}</p></div>`
+  try {
+    state.session = await request('/api/session')
+    await loadData()
+    render()
+  } catch (error) {
+    renderShell()
+    main.innerHTML = `<div class="workspace"><p class="notice" role="status">${escapeHTML(errorText(error))}</p><button class="secondary" id="retry" type="button">${word('retry')}</button></div>`
+  }
+}
+
+function setBusy(form, busy, key) {
+  const submit = form.querySelector('[type="submit"]')
+  submit.disabled = busy
+  submit.textContent = t(key)
+}
+
+function sessionExpired(error) {
+  if (error.status !== 401 && error.code !== 'ACCESS_INACTIVE') return false
+  state.session = null
+  state.notice = null
+  render()
+  setNotice(document.querySelector('#login-notice'), errorText(error))
+  return true
+}
+
+async function login(form) {
+  const data = Object.fromEntries(new FormData(form))
+  data.role = state.role
+  const notice = document.querySelector('#login-notice')
+  setNotice(notice, '')
+  setBusy(form, true, 'signingIn')
+  try {
+    state.session = await request('/api/login', { method: 'POST', data })
+    const destination = state.role === 'admin' ? '/admin' : '/student'
+    history.replaceState(null, '', destination)
+    await initialize()
+    main.focus()
+  } catch (error) {
+    setNotice(notice, errorText(error))
+  } finally {
+    setBusy(form, false, 'signIn')
+  }
+}
+
+function postVideo(file, mimeType, metadata, progress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', '/api/lectures?' + metadata.toString())
+    xhr.responseType = 'json'
+    xhr.setRequestHeader('Content-Type', mimeType)
+    xhr.setRequestHeader('X-CSRF-Token', state.session.csrfToken)
+    xhr.upload.addEventListener('progress', event => {
+      if (event.lengthComputable) progress.value = (event.loaded * 100) / event.total
+    })
+    xhr.addEventListener('load', () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve()
+      else reject(Object.assign(new Error(xhr.response?.error), { status: xhr.status, code: xhr.response?.code }))
+    })
+    xhr.addEventListener('error', () => reject(new Error('Upload connection failed')))
+    xhr.addEventListener('abort', () => reject(new Error('Upload interrupted')))
+    xhr.send(file)
+  })
+}
+
+async function upload(form) {
+  const data = new FormData(form)
+  const file = data.get('video')
+  const notice = document.querySelector('#upload-notice')
+  const mimeType = file.type || (/\.mp4$/i.test(file.name) ? 'video/mp4' : /\.webm$/i.test(file.name) ? 'video/webm' : '')
+  if (!['video/mp4', 'video/webm'].includes(mimeType)) {
+    setNotice(notice, t('wrongType'))
+    return
+  }
+  if (file.size > 600 * 1024 * 1024) {
+    setNotice(notice, t('tooLarge'))
+    return
+  }
+  data.delete('video')
+  const metadata = new URLSearchParams()
+  for (const [key, value] of data.entries()) {
+    if (value.trim()) metadata.set(key, value.trim())
+  }
+  if (!metadata.has('title')) {
+    setNotice(notice, t('needsTitle'))
+    form.elements.namedItem('title').focus()
+    return
+  }
+  const progress = document.querySelector('#upload-progress')
+  progress.hidden = false
+  progress.removeAttribute('value')
+  setNotice(notice, '')
+  setBusy(form, true, 'uploading')
+  try {
+    await postVideo(file, mimeType, metadata, progress)
+    form.reset()
+    await loadData()
+    state.notice = 'uploadSuccess'
+    render()
+  } catch (error) {
+    if (!sessionExpired(error)) setNotice(notice, errorText(error))
+  } finally {
+    progress.hidden = true
+    setBusy(form, false, 'upload')
+  }
+}
+
+async function approve(form) {
+  const data = Object.fromEntries(new FormData(form))
+  const notice = document.querySelector('#approval-notice')
+  if (data.expiresAt < today()) {
+    setNotice(notice, t('badDate'))
+    return
+  }
+  setNotice(notice, '')
+  setBusy(form, true, 'saving')
+  try {
+    await request('/api/students', { method: 'POST', data })
+    state.editing = null
+    await loadData()
+    state.notice = 'approved'
+    render()
+  } catch (error) {
+    if (!sessionExpired(error)) setNotice(notice, errorText(error))
+  } finally {
+    setBusy(form, false, 'approveButton')
+  }
+}
+
+function openPlayer(id) {
+  const lecture = state.lectures.find(item => String(item.id) === id)
+  if (!lecture) return
+  const dialog = document.querySelector('#player-dialog')
+  const video = dialog.querySelector('video')
+  dialog.querySelector('#player-title').textContent = lecture.title
+  setNotice(dialog.querySelector('#player-notice'), '')
+  dialog.showModal()
+  video.src = '/api/lectures/' + encodeURIComponent(lecture.id) + '/video'
+  video.play().catch(() => {})
+}
+
+async function adminAction(button) {
+  const { tab, edit, revoke, remove } = button.dataset
+  const notice = document.querySelector('#admin-notice')
+  button.disabled = true
+  try {
+    if (tab) {
+      if (tab === state.tab) return
+      const previous = state.tab
+      state.tab = tab
+      try {
+        await loadData()
+      } catch (error) {
+        state.tab = previous
+        throw error
+      }
+      state.editing = null
+      state.notice = null
+    } else if (edit) {
+      state.editing = state.students.find(student => student.email === edit)
+      state.notice = null
+    } else if (button.id === 'cancel-edit') {
+      state.editing = null
+    } else if (revoke) {
+      if (!window.confirm(t('revokeConfirm', { email: revoke }))) return
+      await request('/api/students', { method: 'PATCH', data: { email: revoke, active: false } })
+      await loadData()
+      state.editing = null
+      state.notice = 'revoked'
+    } else if (remove) {
+      const lecture = state.lectures.find(item => String(item.id) === remove)
+      if (!lecture || !window.confirm(t('removeConfirm', { title: lecture.title }))) return
+      await request('/api/lectures/' + encodeURIComponent(remove), { method: 'DELETE' })
+      await loadData()
+      state.notice = 'removed'
+    }
+    render()
+    if (edit) document.querySelector('#approval-form input[name="password"]')?.focus()
+    if (tab) document.querySelector('[data-tab="' + tab + '"]')?.focus()
+  } catch (error) {
+    if (!sessionExpired(error)) setNotice(notice, errorText(error))
+  } finally {
+    button.disabled = false
+  }
+}
+
+main.addEventListener('invalid', event => {
+  event.target.setCustomValidity(t('invalidField'))
+}, true)
+
+main.addEventListener('input', event => {
+  event.target.setCustomValidity('')
+})
+
+main.addEventListener('change', event => {
+  const input = event.target
+  if (input.type === 'file') {
+    input.previousElementSibling.textContent = input.files[0]?.name ?? t('selectVideo')
+  }
+})
+
+main.addEventListener('submit', event => {
+  const form = event.target
+  event.preventDefault()
+  if (form.id === 'login-form') login(form)
+  if (form.id === 'upload-form') upload(form)
+  if (form.id === 'approval-form') approve(form)
+})
+
+main.addEventListener('click', event => {
+  const button = event.target.closest('button')
+  if (!button) return
+  if (button.id === 'password-toggle') {
+    const password = document.querySelector('#login-password')
+    const show = password.type === 'password'
+    password.type = show ? 'text' : 'password'
+    button.setAttribute('aria-pressed', String(show))
+    button.textContent = t(show ? 'hide' : 'show')
+  } else if (button.id === 'retry') {
+    initialize()
+  } else if (button.id === 'close-player') {
+    document.querySelector('#player-dialog').close()
+  } else if (button.dataset.play) {
+    openPlayer(button.dataset.play)
+  } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-revoke], [data-remove], #cancel-edit')) {
+    adminAction(button)
+  }
+})
+
+signOut.addEventListener('click', async () => {
+  signOut.disabled = true
+  try {
+    await request('/api/logout', { method: 'POST' })
+    location.assign(state.session.user.role === 'admin' ? '/admin' : '/student')
+  } catch (error) {
+    if (!sessionExpired(error)) window.alert(errorText(error))
+  } finally {
+    signOut.disabled = false
+  }
+})
+
+setInterval(async () => {
+  const session = state.session
+  if (session?.user?.role !== 'student') return
+  try {
+    const current = await request('/api/session')
+    if (state.session !== session || current.csrfToken === session.csrfToken) return
+    document.querySelector('#player-dialog video')?.pause()
+    state.session = null
+    state.lectures = []
+    render()
+    setNotice(document.querySelector('#login-notice'), t('sessionEnded'))
+  } catch {
+    // A temporary network error is retried on the next check.
+  }
+}, 5000)
+
+initialize()
