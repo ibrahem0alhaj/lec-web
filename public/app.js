@@ -309,6 +309,9 @@ function render() {
   const dialog = document.querySelector('#player-dialog')
   const video = dialog.querySelector('video')
   dialog.addEventListener('fullscreenchange', () => updateFullscreenButton(dialog))
+  for (const event of ['webkitbeginfullscreen', 'webkitendfullscreen']) {
+    video.addEventListener(event, () => updateFullscreenButton(dialog))
+  }
   dialog.addEventListener('cancel', event => {
     if (dialog.classList.contains('player-expanded')) {
       event.preventDefault()
@@ -317,6 +320,7 @@ function render() {
   })
   dialog.addEventListener('close', () => {
     if (dialog.contains(document.fullscreenElement)) document.exitFullscreen().catch(() => {})
+    if (video.webkitDisplayingFullscreen) video.webkitExitFullscreen?.()
     dialog.classList.remove('player-expanded')
     updateFullscreenButton(dialog)
     video.pause()
@@ -471,26 +475,45 @@ async function approve(form) {
 }
 
 function updateFullscreenButton(dialog) {
-  const expanded = dialog.contains(document.fullscreenElement) || dialog.classList.contains('player-expanded')
+  const video = dialog.querySelector('video')
+  const expanded = dialog.contains(document.fullscreenElement) ||
+    video.webkitDisplayingFullscreen || dialog.classList.contains('player-expanded')
   dialog.querySelector('#fullscreen-player').textContent = t(expanded ? 'exitFullscreen' : 'fullscreen')
 }
 
 async function toggleFullscreen(dialog) {
   const content = dialog.querySelector('.player-content')
+  const video = dialog.querySelector('video')
   if (document.fullscreenElement === content) {
     await document.exitFullscreen().catch(() => {})
+  } else if (video.webkitDisplayingFullscreen) {
+    video.webkitExitFullscreen?.()
   } else if (dialog.classList.contains('player-expanded')) {
     dialog.classList.remove('player-expanded')
-  } else if (document.fullscreenEnabled && content.requestFullscreen) {
-    try {
-      await content.requestFullscreen()
-    } catch {
-      if (dialog.open) dialog.classList.add('player-expanded')
-    }
   } else {
-    dialog.classList.add('player-expanded')
+    await enterFullscreen(dialog, content, video)
   }
   updateFullscreenButton(dialog)
+}
+
+async function enterFullscreen(dialog, content, video) {
+  if (document.fullscreenEnabled && content.requestFullscreen) {
+    try {
+      await content.requestFullscreen()
+      return
+    } catch {
+      // In an embedded preview the host can deny element fullscreen.
+    }
+  } else if (video.webkitEnterFullscreen && video.webkitSupportsFullscreen) {
+    try {
+      // Mobile Safari only supports native video fullscreen on some devices.
+      video.webkitEnterFullscreen()
+      return
+    } catch {
+      // Keep the page-sized player available if native fullscreen is denied.
+    }
+  }
+  if (dialog.open) dialog.classList.add('player-expanded')
 }
 
 function openPlayer(id) {
