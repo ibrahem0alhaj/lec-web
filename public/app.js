@@ -29,7 +29,9 @@ const translations = {
   expired: 'اشتراكك غير نشط. تواصل مع المُدرّس.',
   rateLimit: 'محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.',
   sessionConflict: 'تم تسجيل الخروج من الجهازين. سجّل الدخول مجددًا من جهاز واحد.',
-  sessionEnded: 'انتهت جلسة المشاهدة. سجّل الدخول مجددًا من جهاز واحد.',
+  sessionEnded: 'انتهت جلسة المشاهدة. سجّل الدخول مجددًا.',
+  fullscreen: 'ملء الشاشة',
+  exitFullscreen: 'الخروج من ملء الشاشة',
   clientIpUnavailable: 'تعذّر التحقق من عنوان الاتصال. حاول مجددًا لاحقًا.',
   forbidden: 'لا تملك صلاحية تنفيذ هذا الإجراء.',
   required: 'سجّل الدخول للمتابعة.', tooLarge: 'اختر ملفًا بحجم 600 ميبيبايت أو أقل.',
@@ -260,15 +262,20 @@ function adminStudents() {
 function dialogTemplate() {
   return `
     <dialog id="player-dialog" aria-labelledby="player-title">
-      <div class="dialog-heading">
-        <h2 id="player-title" dir="auto"></h2>
-        <button class="secondary" type="button" id="close-player">${word('close')}</button>
+      <div class="player-content">
+        <div class="dialog-heading">
+          <h2 id="player-title" dir="auto"></h2>
+          <div class="player-actions">
+            <button class="secondary" type="button" id="fullscreen-player">${word('fullscreen')}</button>
+            <button class="secondary" type="button" id="close-player">${word('close')}</button>
+          </div>
+        </div>
+        <div class="player-frame">
+          <video controls playsinline controlslist="nodownload noremoteplayback nofullscreen" disablepictureinpicture disableremoteplayback preload="metadata">${word('videoFallback')}</video>
+          ${state.session.user.role === 'student' ? `<span class="watermark" dir="ltr" aria-hidden="true">${escapeHTML(state.session.user.email)}</span>` : ''}
+        </div>
+        <p class="notice" id="player-notice" role="status"></p>
       </div>
-      <div class="player-frame">
-        <video controls playsinline controlslist="nodownload noremoteplayback nofullscreen" disablepictureinpicture disableremoteplayback preload="metadata">${word('videoFallback')}</video>
-        ${state.session.user.role === 'student' ? `<span class="watermark" dir="ltr" aria-hidden="true">${escapeHTML(state.session.user.email)}</span>` : ''}
-      </div>
-      <p class="notice" id="player-notice" role="status"></p>
     </dialog>`
 }
 
@@ -301,7 +308,17 @@ function render() {
   if (state.notice) setNotice(document.querySelector('#admin-notice'), t(state.notice), true)
   const dialog = document.querySelector('#player-dialog')
   const video = dialog.querySelector('video')
+  dialog.addEventListener('fullscreenchange', () => updateFullscreenButton(dialog))
+  dialog.addEventListener('cancel', event => {
+    if (dialog.classList.contains('player-expanded')) {
+      event.preventDefault()
+      toggleFullscreen(dialog)
+    }
+  })
   dialog.addEventListener('close', () => {
+    if (dialog.contains(document.fullscreenElement)) document.exitFullscreen().catch(() => {})
+    dialog.classList.remove('player-expanded')
+    updateFullscreenButton(dialog)
     video.pause()
     video.removeAttribute('src')
     video.load()
@@ -453,6 +470,29 @@ async function approve(form) {
   }
 }
 
+function updateFullscreenButton(dialog) {
+  const expanded = dialog.contains(document.fullscreenElement) || dialog.classList.contains('player-expanded')
+  dialog.querySelector('#fullscreen-player').textContent = t(expanded ? 'exitFullscreen' : 'fullscreen')
+}
+
+async function toggleFullscreen(dialog) {
+  const content = dialog.querySelector('.player-content')
+  if (document.fullscreenElement === content) {
+    await document.exitFullscreen().catch(() => {})
+  } else if (dialog.classList.contains('player-expanded')) {
+    dialog.classList.remove('player-expanded')
+  } else if (document.fullscreenEnabled && content.requestFullscreen) {
+    try {
+      await content.requestFullscreen()
+    } catch {
+      if (dialog.open) dialog.classList.add('player-expanded')
+    }
+  } else {
+    dialog.classList.add('player-expanded')
+  }
+  updateFullscreenButton(dialog)
+}
+
 function openPlayer(id) {
   const lecture = state.lectures.find(item => String(item.id) === id)
   if (!lecture) return
@@ -544,6 +584,8 @@ main.addEventListener('click', event => {
     button.textContent = t(show ? 'hide' : 'show')
   } else if (button.id === 'retry') {
     initialize()
+  } else if (button.id === 'fullscreen-player') {
+    toggleFullscreen(document.querySelector('#player-dialog'))
   } else if (button.id === 'close-player') {
     document.querySelector('#player-dialog').close()
   } else if (button.dataset.play) {
@@ -571,7 +613,8 @@ setInterval(async () => {
   try {
     const current = await request('/api/session')
     if (state.session !== session || current.csrfToken === session.csrfToken) return
-    document.querySelector('#player-dialog video')?.pause()
+    const player = document.querySelector('#player-dialog')
+    if (player?.open) player.close()
     state.session = null
     state.lectures = []
     render()

@@ -19,6 +19,7 @@ const publicRoot = realpathSync(publicDir);
 const origin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN).origin : null;
 const secureCookie = process.env.COOKIE_SECURE === '1' || origin?.startsWith('https://');
 const trustedProxyIps = new Set((process.env.TRUSTED_PROXY_IPS || '').split(',').map(ip => ip.trim()).filter(Boolean));
+const bindStudentSessionsToIp = process.env.BIND_STUDENT_SESSIONS_TO_IP !== '0';
 const sessionLifetimeSeconds = 12 * 60 * 60;
 const maxVideoBytes = 600 * 1024 * 1024;
 const todayInRiyadh = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Riyadh' });
@@ -204,7 +205,8 @@ function requestSessionHash(req) {
 function getSession(req) {
   const hash = requestSessionHash(req);
   const session = hash && sessions.find.get(hash, Date.now());
-  if (session?.role === 'student' && (!session.client_ip || session.client_ip !== clientIp(req))) {
+  if (session?.role === 'student' && bindStudentSessionsToIp &&
+      (!session.client_ip || session.client_ip !== clientIp(req))) {
     revokeSessions(session.email);
     return undefined;
   }
@@ -346,21 +348,23 @@ async function signIn(req, res) {
   }
   requireUser(current);
   const active = current.role === 'student' && sessions.forEmail.get(email, Date.now());
-  if (active?.client_ip && (active.token_hash !== requestSessionHash(req) || active.client_ip !== ip)) {
+  if (active && (active.token_hash !== requestSessionHash(req) ||
+      (bindStudentSessionsToIp && active.client_ip && active.client_ip !== ip))) {
     revokeSessions(email);
     res.setHeader('Set-Cookie', sessionCookie('', 0));
     throw new HttpError(409, 'SESSION_CONFLICT', 'تم تسجيل الخروج من الجهازين. سجّل الدخول مجددًا من جهاز واحد.');
   }
-  if (active?.client_ip) {
+  if (active && (!bindStudentSessionsToIp || active.client_ip)) {
     const session = sessions.find.get(active.token_hash, Date.now());
     if (session) return json(res, 200, { user: publicUser(current), csrfToken: session.csrf_token });
   }
-  if (current.role === 'student' && !ip) {
+  if (current.role === 'student' && bindStudentSessionsToIp && !ip) {
     throw new HttpError(503, 'CLIENT_IP_UNAVAILABLE', 'تعذّر التحقق من عنوان الاتصال. حاول مجددًا لاحقًا.');
   }
   const token = randomBytes(32).toString('hex');
   const csrfToken = randomBytes(32).toString('hex');
-  sessions.create.run(sessionHash(token), email, csrfToken, Date.now() + sessionLifetimeSeconds * 1000, ip);
+  sessions.create.run(sessionHash(token), email, csrfToken, Date.now() + sessionLifetimeSeconds * 1000,
+    bindStudentSessionsToIp ? ip : null);
   stopStreams(stream => stream.email === email);
   loginAttempts.delete('email:' + email);
   res.setHeader('Set-Cookie', sessionCookie(token, sessionLifetimeSeconds));
