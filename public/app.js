@@ -17,6 +17,12 @@ const translations = {
   adminNote: 'هذه الصفحة مخصصة لحساب المُدرّس.',
   library: 'مكتبة المحاضرات', noSubscriptions: 'لم يُفعّل المُدرّس اشتراكك في أي مادة بعد.', noAssignedSubjects: 'لا توجد مواد معيّنة.',
   subjects: 'المواد', studentSubjects: 'المواد المشترك بها', selectSubject: 'اختر مادة',
+  pricing: 'سعر الاشتراك', firstMidterm: 'الاختبار النصفي الأول',
+  secondMidterm: 'الاختبار النصفي الثاني', final: 'الاختبار النهائي',
+  noPrices: 'لم تُنشر أسعار الاشتراكات بعد.',
+  editPrices: 'تعديل الأسعار', savePrices: 'حفظ الأسعار', pricesSaved: 'تم حفظ الأسعار.',
+  pricesMissing: 'الأسعار غير مضافة', pricesCurrency: 'الأسعار بالريال السعودي',
+  invalidPrice: 'أدخل الأسعار الثلاثة بالريال السعودي وبحد أقصى منزلتين عشريتين.',
   addSubject: 'إضافة مادة', subjectName: 'اسم المادة', subjectAdded: 'تمت إضافة المادة.',
   noSubjects: 'أضف مادة أولًا من قسم المواد.', noPublishedSubjects: 'لم تُضف أي مواد بعد.',
   deleteSubject: 'حذف المادة',
@@ -70,6 +76,7 @@ const translations = {
 
 const errorKeys = {
   INVALID_LOGIN: 'invalidLogin',
+  INVALID_PRICE: 'invalidPrice',
   INVALID_SUBJECT: 'invalidSubject',
   SUBJECT_EXISTS: 'subjectExists',
   SUBJECT_HAS_LECTURES: 'subjectHasLectures',
@@ -89,6 +96,7 @@ const state = {
   students: [],
   deviceAlerts: [],
   subjects: [],
+  pricingSubject: null,
   editing: null,
   passwordStudent: null,
   newCredentials: null,
@@ -97,6 +105,8 @@ const state = {
 }
 
 const main = document.querySelector('#main')
+const onPricingPage = /^\/prices\/?$/.test(location.pathname)
+const pricesLink = document.querySelector('#prices-link')
 const instructorLink = document.querySelector('#instructor-link')
 const signOut = document.querySelector('#sign-out')
 
@@ -146,7 +156,8 @@ function errorText(error) {
 
 function renderShell() {
   signOut.hidden = !state.session?.user
-  instructorLink.hidden = state.role === 'admin' || Boolean(state.session?.user)
+  instructorLink.hidden = onPricingPage || state.role === 'admin' || Boolean(state.session?.user)
+  if (onPricingPage) pricesLink.setAttribute('aria-current', 'page')
 }
 
 function authTemplate() {
@@ -383,14 +394,47 @@ function adminStudents() {
     </div>`
 }
 
+const priceOptions = ['firstMidterm', 'secondMidterm', 'final']
+const sarPrice = new Intl.NumberFormat('ar-SA', {
+  style: 'currency', currency: 'SAR', minimumFractionDigits: 0, maximumFractionDigits: 2
+})
+
+function priceFields(prices) {
+  return `<fieldset class="price-fields">
+    <legend>${word('pricesCurrency')}</legend>
+    ${priceOptions.map(option => `<label class="field">${word(option)}
+      <input type="number" name="${option}" value="${prices ? prices[option] / 100 : ''}" min="0" step="0.01" inputmode="decimal" required>
+    </label>`).join('')}
+  </fieldset>`
+}
+
+function pricingTemplate(subjects) {
+  return `<div class="workspace pricing-page">
+    <header class="pricing-heading">
+      <h1>${word('pricing')}</h1>
+      <p>${word('pricesCurrency')}</p>
+    </header>
+    ${subjects.length ? `<div class="pricing-grid">${subjects.map(subject => `
+      <article class="price-card">
+        <h2 dir="auto">${escapeHTML(subject.name)}</h2>
+        <dl>${priceOptions.map(option => `<div>
+          <dt>${word(option)}</dt><dd>${escapeHTML(sarPrice.format(subject.prices[option] / 100))}</dd>
+        </div>`).join('')}</dl>
+      </article>`).join('')}</div>` : `<p class="empty">${word('noPrices')}</p>`}
+  </div>`
+}
+
 function adminSubjects() {
+  const pricingSubject = state.pricingSubject
   const items = state.subjects.map(subject => `
     <li>
       <div class="item-details">
         <strong dir="auto">${escapeHTML(subject.name)}</strong>
         ${subject.active ? '' : `<small>${word('hiddenSubject')}</small>`}
+        ${subject.prices ? '' : `<small>${word('pricesMissing')}</small>`}
       </div>
       <div class="item-actions">
+        <button type="button" class="text-button" data-edit-prices="${subject.id}">${word('editPrices')}</button>
         <button type="button" class="text-button" data-subject-availability="${subject.id}">
           ${word(subject.active ? 'hideSubject' : 'restoreSubject')}
         </button>
@@ -402,10 +446,13 @@ function adminSubjects() {
   return `
     <div class="admin-grid">
       <section class="panel">
-        <h2>${word('addSubject')}</h2>
+        <h2>${word(pricingSubject ? 'editPrices' : 'addSubject')}</h2>
         <form id="subject-form">
-          <label class="field">${word('subjectName')}<input name="name" maxlength="100" required></label>
-          <button type="submit" class="primary">${word('addSubject')}</button>
+          ${pricingSubject ? `<p><strong dir="auto">${escapeHTML(pricingSubject.name)}</strong></p>`
+            : `<label class="field">${word('subjectName')}<input name="name" maxlength="100" required></label>`}
+          ${priceFields(pricingSubject?.prices)}
+          <button type="submit" class="primary">${word(pricingSubject ? 'savePrices' : 'addSubject')}</button>
+          ${pricingSubject ? `<button type="button" class="secondary" id="cancel-price-edit">${word('cancel')}</button>` : ''}
           <p id="subject-notice" class="notice" role="status"></p>
         </form>
       </section>
@@ -516,6 +563,12 @@ async function initialize() {
   renderShell()
   main.innerHTML = `<div class="workspace"><p role="status">${word('loading')}</p></div>`
   try {
+    if (onPricingPage) {
+      const { subjects } = await request('/api/prices')
+      document.title = t('pricing') + ' | إشراقة فهم'
+      main.innerHTML = pricingTemplate(subjects)
+      return
+    }
     state.session = await request('/api/session')
     await loadData()
     render()
@@ -685,16 +738,24 @@ async function copyCredentials() {
 
 async function saveSubject(form) {
   const notice = document.querySelector('#subject-notice')
+  const subject = state.pricingSubject
+  const fields = new FormData(form)
+  const prices = Object.fromEntries(priceOptions.map(option => [option, fields.get(option)]))
   setBusy(form, true, 'saving')
   try {
-    await request('/api/subjects', { method: 'POST', data: Object.fromEntries(new FormData(form)) })
+    if (subject) {
+      await request('/api/subjects/' + subject.id + '/prices', { method: 'PUT', data: { prices } })
+    } else {
+      await request('/api/subjects', { method: 'POST', data: { name: fields.get('name'), prices } })
+    }
     await loadData()
-    state.notice = 'subjectAdded'
+    state.pricingSubject = null
+    state.notice = subject ? 'pricesSaved' : 'subjectAdded'
     render()
   } catch (error) {
     if (!sessionExpired(error)) setNotice(notice, errorText(error))
   } finally {
-    setBusy(form, false, 'addSubject')
+    setBusy(form, false, subject ? 'savePrices' : 'addSubject')
   }
 }
 
@@ -770,7 +831,7 @@ function openPlayer(id) {
 }
 
 async function adminAction(button) {
-  const { tab, edit, revoke, remove, subjectAvailability, deleteSubject, resetDevice, changePassword } = button.dataset
+  const { tab, edit, revoke, remove, subjectAvailability, deleteSubject, resetDevice, changePassword, editPrices } = button.dataset
   const notice = document.querySelector('#admin-notice')
   button.disabled = true
   try {
@@ -787,7 +848,13 @@ async function adminAction(button) {
       state.editing = null
       state.passwordStudent = null
       state.newCredentials = null
+      state.pricingSubject = null
       state.notice = null
+    } else if (editPrices) {
+      state.pricingSubject = state.subjects.find(subject => subject.id === Number(editPrices))
+      state.notice = null
+    } else if (button.id === 'cancel-price-edit') {
+      state.pricingSubject = null
     } else if (edit || changePassword) {
       const student = state.students.find(student => student.username === (edit || changePassword))
       state.editing = edit ? student : null
@@ -814,6 +881,7 @@ async function adminAction(button) {
       if (!subject || !window.confirm(t('deleteSubjectConfirm', { name: subject.name }))) return
       await request('/api/subjects/' + subject.id, { method: 'DELETE' })
       await loadData()
+      if (state.pricingSubject?.id === subject.id) state.pricingSubject = null
       state.notice = 'subjectDeleted'
     } else if (subjectAvailability) {
       const subject = state.subjects.find(subject => subject.id === Number(subjectAvailability))
@@ -831,6 +899,7 @@ async function adminAction(button) {
     render()
     if (edit) document.querySelector('#approval-form input[type="checkbox"]')?.focus()
     if (changePassword) document.querySelector('#student-password-form input')?.focus()
+    if (editPrices) document.querySelector('#subject-form input')?.focus()
     if (tab) document.querySelector('[data-tab="' + tab + '"]')?.focus()
   } catch (error) {
     if (!sessionExpired(error)) setNotice(notice, errorText(error))
@@ -888,7 +957,7 @@ main.addEventListener('click', event => {
     document.querySelector('#player-dialog').close()
   } else if (button.dataset.play) {
     openPlayer(button.dataset.play)
-  } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-revoke], [data-remove], [data-subject-availability], [data-delete-subject], [data-reset-device], [data-change-password], #cancel-edit')) {
+  } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-revoke], [data-remove], [data-subject-availability], [data-delete-subject], [data-reset-device], [data-change-password], [data-edit-prices], #cancel-edit, #cancel-price-edit')) {
     adminAction(button)
   }
 })

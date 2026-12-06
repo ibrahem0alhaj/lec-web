@@ -74,15 +74,29 @@ test('student lectures and video ranges require a subscription to their subject'
   };
 
   const instructor = await login(adminUsername, adminPassword, 'admin');
+  const prices = { firstMidterm: '75', secondMidterm: '90.25', final: '125.50' };
   const createSubject = async (name) => {
     const response = await get('/api/subjects', {
-      method: 'POST', headers: { ...instructor, ...json }, body: JSON.stringify({ name }),
+      method: 'POST', headers: { ...instructor, ...json }, body: JSON.stringify({ name, prices }),
     });
     assert.equal(response.status, 201);
     return (await response.json()).subject;
   };
   const mathematics = await createSubject('رياضيات');
   const physics = await createSubject('فيزياء');
+  const publicPrices = async () => (await (await get('/api/prices')).json()).subjects;
+  const pricedMath = (await publicPrices()).find(subject => subject.name === 'رياضيات');
+  assert.deepEqual(pricedMath, {
+    name: 'رياضيات', prices: { firstMidterm: 7500, secondMidterm: 9025, final: 12550 },
+  });
+  const updatePrices = (headers, prices) => get('/api/subjects/' + mathematics.id + '/prices', {
+    method: 'PUT', headers: { ...headers, ...json }, body: JSON.stringify({ prices }),
+  });
+  assert.equal((await updatePrices({}, prices)).status, 401);
+  assert.equal((await updatePrices(instructor, { ...prices, final: '-1' })).status, 400);
+  assert.equal((await updatePrices(instructor, { ...prices, final: '110.10' })).status, 204);
+  assert.equal((await publicPrices()).find(subject => subject.name === 'رياضيات').prices.final, 11010);
+
   const createStudent = await get('/api/students', {
     method: 'POST',
     headers: { ...instructor, ...json },
@@ -155,10 +169,12 @@ test('student lectures and video ranges require a subscription to their subject'
   assert.equal((await get('/api/students', grant([mathematics.id, physics.id]))).status, 200);
   assert.equal((await get(unassignedMedia, { headers: student })).status, 200);
   assert.equal((await setAvailability(physics.id, false)).status, 200);
+  assert.ok(!(await publicPrices()).some(subject => subject.name === 'فيزياء'));
   assert.equal((await get(unassignedMedia, { headers: student })).status, 404);
   const visible = await (await get('/api/lectures', { headers: student })).json();
   assert.deepEqual(visible.lectures.map(lecture => lecture.subjectId), [mathematics.id]);
   assert.equal((await setAvailability(physics.id, true)).status, 200);
+  assert.ok((await publicPrices()).some(subject => subject.name === 'فيزياء'));
   assert.equal((await get(unassignedMedia, { headers: student })).status, 200);
   assert.equal((await get('/api/students', grant([mathematics.id]))).status, 200);
   assert.equal((await get(unassignedMedia, { headers: student })).status, 404);

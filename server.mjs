@@ -88,6 +88,12 @@ db.exec(`
     name TEXT NOT NULL UNIQUE,
     active INTEGER NOT NULL DEFAULT 1
   );
+  CREATE TABLE IF NOT EXISTS subject_prices (
+    subject_id INTEGER PRIMARY KEY REFERENCES subjects(id) ON DELETE CASCADE,
+    first_midterm INTEGER NOT NULL CHECK(first_midterm >= 0),
+    second_midterm INTEGER NOT NULL CHECK(second_midterm >= 0),
+    final INTEGER NOT NULL CHECK(final >= 0)
+  );
   CREATE TABLE IF NOT EXISTS student_subjects (
     email TEXT NOT NULL REFERENCES users(email) ON DELETE CASCADE,
     subject_id INTEGER NOT NULL REFERENCES subjects(id),
@@ -110,7 +116,21 @@ if (!db.prepare('PRAGMA table_info(lectures)').all().some(column => column.name 
 db.exec('CREATE INDEX IF NOT EXISTS lectures_by_subject ON lectures(subject_id)');
 
 const subjects = {
-  list: db.prepare('SELECT id, name, active FROM subjects ORDER BY name, id'),
+  list: db.prepare(`
+    SELECT s.id, s.name, s.active, p.first_midterm, p.second_midterm, p.final
+    FROM subjects s LEFT JOIN subject_prices p ON p.subject_id = s.id ORDER BY s.name, s.id
+  `),
+  publishedPrices: db.prepare(`
+    SELECT s.name, p.first_midterm, p.second_midterm, p.final
+    FROM subjects s JOIN subject_prices p ON p.subject_id = s.id
+    WHERE s.active = 1 ORDER BY s.name, s.id
+  `),
+  savePrices: db.prepare(`
+    INSERT INTO subject_prices (subject_id, first_midterm, second_midterm, final)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(subject_id) DO UPDATE SET
+      first_midterm = excluded.first_midterm, second_midterm = excluded.second_midterm, final = excluded.final
+  `),
   active: db.prepare('SELECT id, name FROM subjects WHERE id = ? AND active = 1'),
   forStudent: db.prepare(`
     SELECT s.id, s.name, s.active
@@ -535,6 +555,25 @@ function publicSubject(row) {
   return { id: row.id, name: row.name, active: row.active === 1 };
 }
 
+function priceAmounts(row) {
+  return { firstMidterm: row.first_midterm, secondMidterm: row.second_midterm, final: row.final };
+}
+
+function readPrices(prices) {
+  return ['firstMidterm', 'secondMidterm', 'final'].map(key => {
+    const price = prices?.[key];
+    if (typeof price === 'string') {
+      const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(price.trim());
+      if (match) {
+        const [, whole, fraction = ''] = match;
+        const halalas = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+        if (Number.isSafeInteger(halalas)) return halalas;
+      }
+    }
+    throw new HttpError(400, 'INVALID_PRICE', 'أدخل الأسعار الثلاثة بالريال السعودي وبحد أقصى منزلتين عشريتين.');
+  });
+}
+
 function requireActiveSubject(id) {
   const subject = Number.isSafeInteger(id) && id > 0 && subjects.active.get(id);
   if (!subject) throw new HttpError(400, 'INVALID_SUBJECT', 'اختر مادة متاحة.');
@@ -545,12 +584,33 @@ async function createSubject(req, res) {
   const body = await readJson(req);
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   if (!name || name.length > 100) badInput('أدخل اسم المادة بما لا يزيد عن ١٠٠ حرف.');
+  const prices = readPrices(body.prices);
   requireUser(getSession(req), 'admin');
-  const subject = db.prepare(`
-    INSERT INTO subjects (id, name) VALUES (?, ?) ON CONFLICT(name) DO NOTHING RETURNING *
-  `).get(randomInt(1, 2 ** 48 - 1), name);
-  if (!subject) throw new HttpError(409, 'SUBJECT_EXISTS', 'اسم المادة موجود بالفعل.');
+  db.exec('BEGIN IMMEDIATE');
+  let subject;
+  try {
+    subject = db.prepare(`
+      INSERT INTO subjects (id, name) VALUES (?, ?) ON CONFLICT(name) DO NOTHING RETURNING *
+    `).get(randomInt(1, 2 ** 48 - 1), name);
+    if (!subject) throw new HttpError(409, 'SUBJECT_EXISTS', 'اسم المادة موجود بالفعل.');
+    subjects.savePrices.run(subject.id, ...prices);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
   json(res, 201, { subject: publicSubject(subject) });
+}
+
+async function updateSubjectPrices(req, res, id) {
+  const body = await readJson(req);
+  const prices = readPrices(body.prices);
+  requireUser(getSession(req), 'admin');
+  if (!db.prepare('SELECT 1 FROM subjects WHERE id = ?').get(id)) {
+    throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المادة.');
+  }
+  subjects.savePrices.run(id, ...prices);
+  res.writeHead(204).end();
 }
 
 async function setSubjectAvailability(req, res, id) {
@@ -878,7 +938,7 @@ async function servePublic(req, res, pathname) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'طريقة الطلب غير مسموح بها.');
   }
-  const entry = /^\/(?:student\/?|admin\/?|instructor\/?|login\/?|dashboard\/?)?$/.test(pathname);
+  const entry = /^\/(?:student\/?|admin\/?|instructor\/?|prices\/?|login\/?|dashboard\/?)?$/.test(pathname);
   let target;
   try {
     target = resolve(publicDir, entry ? 'index.html' : '.' + decodeURIComponent(pathname));
@@ -915,6 +975,12 @@ async function route(req, res) {
   if (!pathname.startsWith('/api/')) return servePublic(req, res, pathname);
   if (method === 'POST' && pathname === '/api/login') return signIn(req, res);
 
+  if (method === 'GET' && pathname === '/api/prices') {
+    return json(res, 200, {
+      subjects: subjects.publishedPrices.all().map(row => ({ name: row.name, prices: priceAmounts(row) })),
+    });
+  }
+
   const session = getSession(req);
   if (method === 'GET' && pathname === '/api/session') {
     return json(res, 200, session && hasAccess(session)
@@ -934,11 +1000,23 @@ async function route(req, res) {
   }
   if (pathname === '/api/subjects') {
     requireUser(session, 'admin');
-    if (method === 'GET') return json(res, 200, { subjects: subjects.list.all().map(publicSubject) });
+    if (method === 'GET') {
+      return json(res, 200, { subjects: subjects.list.all().map(row => ({
+        ...publicSubject(row), prices: row.first_midterm === null ? null : priceAmounts(row),
+      })) });
+    }
     if (method === 'POST') {
       requireCsrf(req, session);
       return createSubject(req, res);
     }
+  }
+  const subjectPricesMatch = /^\/api\/subjects\/(\d+)\/prices$/.exec(pathname);
+  if (subjectPricesMatch && method === 'PUT') {
+    requireUser(session, 'admin');
+    requireCsrf(req, session);
+    const id = Number(subjectPricesMatch[1]);
+    if (!Number.isSafeInteger(id) || id < 1) badInput('معرّف المادة غير صالح.');
+    return updateSubjectPrices(req, res, id);
   }
   const subjectMatch = /^\/api\/subjects\/(\d+)$/.exec(pathname);
   if (subjectMatch && (method === 'PATCH' || method === 'DELETE')) {
