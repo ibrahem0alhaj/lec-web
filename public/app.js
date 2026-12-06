@@ -1,9 +1,17 @@
 const translations = {
-  email: 'البريد الإلكتروني',
+  username: 'اسم المستخدم', studentId: 'رقم الطالب', studentName: 'اسم الطالب',
+  createCredentials: 'إنشاء حساب وتوليد بيانات الدخول',
+  newCredentials: 'بيانات الدخول الجديدة', copyCredentials: 'نسخ بيانات الدخول',
+  credentialsCopied: 'تم نسخ بيانات الدخول.', credentialsCopyFailed: 'حدّد بيانات الدخول وانسخها يدويًا.',
+  changePassword: 'تغيير كلمة المرور', passwordChanged: 'تم تغيير كلمة المرور وتسجيل خروج الطالب.',
+  passwordLength: 'من ١٠ إلى ١٢ حرفًا.',
+  joinedAt: 'تاريخ الانضمام: {date}', filterSubject: 'التصفية حسب المادة',
+  allSubjects: 'جميع المواد', joinedDate: 'تاريخ الإضافة', sortStudents: 'الترتيب',
+  newestFirst: 'الأحدث أولًا', oldestFirst: 'الأقدم أولًا', noMatchingStudents: 'لا توجد حسابات تطابق التصفية.',
   password: 'كلمة المرور', passwordHint: 'أدخل كلمة المرور',
   show: 'إظهار', hide: 'إخفاء', signIn: 'تسجيل الدخول', signingIn: 'جارٍ تسجيل الدخول…',
   instructorLogin: 'دخول المُدرّس',
-  studentIntro: 'سجّل الدخول بالبريد الإلكتروني وكلمة المرور اللذين زوّدك بهما المُدرّس.',
+  studentIntro: 'سجّل الدخول برقم الطالب وكلمة المرور اللذين زوّدك بهما المُدرّس.',
   adminIntro: 'سجّل الدخول لرفع المحاضرات وإدارة اشتراكات المواد.',
   studentNote: 'يفعّل المُدرّس اشتراكك بعد الدفع.',
   adminNote: 'هذه الصفحة مخصصة لحساب المُدرّس.',
@@ -27,17 +35,16 @@ const translations = {
   uploadSuccess: 'تم رفع المحاضرة.', manageLectures: 'المحاضرات المنشورة', title: 'عنوان المحاضرة', description: 'الوصف',
   subject: 'المادة', duration: 'المدة بالدقائق',
   videoFile: 'ملف الفيديو', selectVideo: 'اختر ملف الفيديو', supportedFiles: 'اختر MP4 أو WebM بحجم لا يتجاوز 600 ميبيبايت. تنسيق MP4 مدعوم في متصفحات أكثر.',
-  approve: 'تفعيل اشتراك طالب', accountPassword: 'كلمة مرور الطالب', passwordLength: 'استخدم ١٢ حرفًا على الأقل وأرسل كلمة المرور للطالب بشكل خاص.',
+  approve: 'إضافة طالب',
   approveButton: 'حفظ الاشتراك', saving: 'جارٍ الحفظ…', approved: 'تم حفظ اشتراك الطالب.',
   studentAccounts: 'حسابات الطلاب', noStudents: 'لم تُضف أي حسابات طلاب بعد.',
   edit: 'تعديل', editStudent: 'تعديل اشتراك الطالب', newPassword: 'كلمة مرور جديدة',
-  keepPassword: 'اترك الحقل فارغًا للإبقاء على كلمة مرور الطالب الحالية.',
-  cancel: 'إلغاء', revoke: 'إيقاف', revokeConfirm: 'هل تريد إيقاف اشتراك {email}؟',
+  cancel: 'إلغاء', revoke: 'إيقاف', revokeConfirm: 'هل تريد إيقاف اشتراك {username}؟',
   revoked: 'تم إيقاف اشتراك الطالب.', active: 'نشط', inactive: 'غير نشط',
   close: 'إغلاق', play: 'تشغيل {title}', preview: 'تشغيل', remove: 'حذف',
   removeConfirm: 'هل تريد حذف محاضرة «{title}» نهائيًا؟', removed: 'تم حذف المحاضرة.',
   length: '{count} دقيقة', loading: 'جارٍ التحميل…', retry: 'حاول مجددًا',
-  failed: 'حدث خطأ. حاول مرة أخرى.', invalidLogin: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+  failed: 'حدث خطأ. حاول مرة أخرى.', invalidLogin: 'اسم المستخدم أو كلمة المرور غير صحيحة.',
   expired: 'اشتراكك غير نشط. تواصل مع المُدرّس.',
   rateLimit: 'محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.',
   deviceWarning: 'هذا الحساب مرتبط بمتصفح آخر. هذه المحاولة رقم {attempts}. سيصل تنبيه إلى المُدرّس عند المحاولة الرابعة.',
@@ -48,7 +55,7 @@ const translations = {
   blockedAttempts: 'محاولات من متصفح آخر: {count}',
   lastDeviceAttempt: 'آخر محاولة: {date}',
   resetDevice: 'إلغاء ربط المتصفح',
-  resetDeviceConfirm: 'هل تريد إلغاء ربط متصفح {email}؟ سيُسجّل خروجه ويرتبط حسابه بالمتصفح الذي يسجّل الدخول بعد ذلك.',
+  resetDeviceConfirm: 'هل تريد إلغاء ربط متصفح {username}؟ سيُسجّل خروجه ويرتبط حسابه بالمتصفح الذي يسجّل الدخول بعد ذلك.',
   deviceReset: 'تم إلغاء ربط المتصفح ومسح التنبيه.',
   sessionEnded: 'انتهت جلسة المشاهدة. سجّل الدخول مجددًا.',
   fullscreen: 'ملء الشاشة',
@@ -83,6 +90,9 @@ const state = {
   deviceAlerts: [],
   subjects: [],
   editing: null,
+  passwordStudent: null,
+  newCredentials: null,
+  studentFilters: { subject: '', date: '', sort: 'newest' },
   notice: null
 }
 
@@ -148,8 +158,9 @@ function authTemplate() {
         <p class="intro">${word(admin ? 'adminIntro' : 'studentIntro')}</p>
         <form id="login-form">
           <label class="field">
-            ${word('email')}
-            <input type="email" name="email" autocomplete="username" maxlength="254" required>
+            ${word(admin ? 'username' : 'studentId')}
+            <input type="text" name="username" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false"
+              ${admin ? 'maxlength="40"' : 'maxlength="8" inputmode="numeric"'} required>
           </label>
           <label class="field" for="login-password">${word('password')}
             <span class="password-field">
@@ -268,61 +279,106 @@ function renderDeviceAlerts() {
     <ul class="manage-list">${state.deviceAlerts.map(alert => `
       <li>
         <div class="item-details">
-          <strong dir="ltr">${escapeHTML(alert.email)}</strong>
+          <strong dir="auto">${escapeHTML(alert.name)}</strong> <small dir="ltr">${escapeHTML(alert.username)}</small>
           <small>${word('blockedAttempts', { count: deviceCount.format(alert.attempts) })}</small>
           <small>${word('lastDeviceAttempt', { date: deviceDate.format(new Date(alert.lastAttempt)) })}</small>
         </div>
       </li>`).join('')}</ul>` : ''
 }
 
-function adminStudents() {
-  const editing = state.editing
-  const assigned = new Set(editing?.subjects.map(subject => subject.id))
-  const choices = state.subjects.filter(subject => subject.active || assigned.has(subject.id))
-  const canSave = editing || choices.length
-  const items = state.students.map(student => `
+const studentJoinDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit'
+})
+
+function studentResults() {
+  const { subject, date, sort } = state.studentFilters
+  const students = state.students.filter(student =>
+    (!subject || student.subjects.some(item => item.id === Number(subject))) &&
+    (!date || studentJoinDate.format(new Date(student.createdAt)) === date)
+  )
+  if (sort === 'oldest') students.reverse()
+  if (!students.length) return `<p class="empty">${word(state.students.length ? 'noMatchingStudents' : 'noStudents')}</p>`
+  return `<ul class="manage-list">${students.map(student => `
     <li>
       <div class="item-details">
-        <strong dir="ltr">${escapeHTML(student.email)}</strong>
-        <small>${word(student.active ? 'active' : 'inactive')}</small>
+        <strong dir="auto">${escapeHTML(student.name)}</strong>
+        <small>${word('studentId')} <bdi dir="ltr">${escapeHTML(student.username)}</bdi> · ${word(student.active ? 'active' : 'inactive')}</small>
+        <small>${word('joinedAt', { date: deviceDate.format(new Date(student.createdAt)) })}</small>
         <small>${student.subjects.length ? student.subjects.map(subject =>
           escapeHTML(subject.name) + (subject.active ? '' : ' (' + word('hiddenSubject') + ')')
         ).join('، ') : word('noAssignedSubjects')}</small>
         <small>${student.device ? word('deviceLinked', { date: deviceDate.format(new Date(student.device.linkedAt)) }) : word('deviceUnlinked')}</small>
       </div>
       <div class="item-actions">
-        <button type="button" class="text-button" data-edit="${escapeHTML(student.email)}">${word('edit')}</button>
-        ${student.device ? `<button type="button" class="text-button" data-reset-device="${escapeHTML(student.email)}">${word('resetDevice')}</button>` : ''}
-        ${student.active ? `<button type="button" class="text-button danger" data-revoke="${escapeHTML(student.email)}">${word('revoke')}</button>` : ''}
+        <button type="button" class="text-button" data-edit="${escapeHTML(student.username)}">${word('edit')}</button>
+        <button type="button" class="text-button" data-change-password="${escapeHTML(student.username)}">${word('changePassword')}</button>
+        ${student.device ? `<button type="button" class="text-button" data-reset-device="${escapeHTML(student.username)}">${word('resetDevice')}</button>` : ''}
+        ${student.active ? `<button type="button" class="text-button danger" data-revoke="${escapeHTML(student.username)}">${word('revoke')}</button>` : ''}
       </div>
-    </li>`).join('')
+    </li>`).join('')}</ul>`
+}
+
+function adminStudents() {
+  const editing = state.editing
+  const passwordStudent = state.passwordStudent
+  const assigned = new Set(editing?.subjects.map(subject => subject.id))
+  const choices = state.subjects.filter(subject => subject.active || assigned.has(subject.id))
+  const credentials = state.newCredentials
+  const filters = state.studentFilters
   return `
     <div class="admin-grid">
       <section class="panel" aria-labelledby="approve-heading">
-        <h2 id="approve-heading">${word(editing ? 'editStudent' : 'approve')}</h2>
-        <form id="approval-form">
-          <label class="field">${word('email')}
-            <input type="email" name="email" value="${escapeHTML(editing?.email)}" autocomplete="off" maxlength="254" required ${editing ? 'readonly' : ''}>
-          </label>
-          <label class="field">${word(editing ? 'newPassword' : 'accountPassword')}
-            <input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="256" ${editing ? '' : 'required'}>
-            <small>${word(editing ? 'keepPassword' : 'passwordLength')}</small>
-          </label>
-          <fieldset class="subject-choices">
-            <legend>${word('studentSubjects')}</legend>
-            ${choices.length ? choices.map(subject => `
-              <label><input type="checkbox" name="subjectIds" value="${subject.id}" ${assigned.has(subject.id) ? 'checked' : ''}>
-                <span>${escapeHTML(subject.name)}${subject.active ? '' : ' (' + word('hiddenSubject') + ')'}</span>
-              </label>`).join('') : `<p>${word('noSubjects')}</p>`}
-          </fieldset>
-          <button type="submit" class="primary" ${canSave ? '' : 'disabled'}>${word('approveButton')}</button>
-          ${editing ? `<button type="button" class="secondary" id="cancel-edit">${word('cancel')}</button>` : ''}
-          <p id="approval-notice" class="notice" role="status"></p>
-        </form>
+        <h2 id="approve-heading">${word(passwordStudent ? 'changePassword' : editing ? 'editStudent' : 'approve')}</h2>
+        ${passwordStudent ? `
+          <form id="student-password-form">
+            <p><strong>${escapeHTML(passwordStudent.name)}</strong> · <bdi dir="ltr">${escapeHTML(passwordStudent.username)}</bdi></p>
+            <label class="field">${word('newPassword')}
+              <input type="password" name="password" dir="ltr" autocomplete="new-password" minlength="10" maxlength="12" required>
+              <small>${word('passwordLength')}</small>
+            </label>
+            <button type="submit" class="primary">${word('changePassword')}</button>
+            <button type="button" class="secondary" id="cancel-edit">${word('cancel')}</button>
+            <p id="password-notice" class="notice" role="status"></p>
+          </form>
+        ` : `
+          ${credentials ? `<section class="student-credentials">
+            <h3>${word('newCredentials')}</h3>
+            <label class="field">${word('studentId')}<input dir="ltr" value="${escapeHTML(credentials.username)}" readonly></label>
+            <label class="field">${word('password')}<input dir="ltr" value="${escapeHTML(credentials.password)}" readonly></label>
+            <button type="button" class="secondary" id="copy-credentials">${word('copyCredentials')}</button>
+            <p class="notice" id="copy-notice" role="status"></p>
+          </section>` : ''}
+          <form id="approval-form">
+            ${editing ? `<p><strong>${escapeHTML(editing.name)}</strong> · <bdi dir="ltr">${escapeHTML(editing.username)}</bdi></p>`
+            : `<label class="field">${word('studentName')}<input name="name" maxlength="120" dir="auto" required></label>`}
+            <fieldset class="subject-choices">
+              <legend>${word('studentSubjects')}</legend>
+              ${choices.length ? choices.map(subject => `
+                <label><input type="checkbox" name="subjectIds" value="${subject.id}" ${assigned.has(subject.id) ? 'checked' : ''}>
+                  <span>${escapeHTML(subject.name)}${subject.active ? '' : ' (' + word('hiddenSubject') + ')'}</span>
+                </label>`).join('') : `<p>${word('noSubjects')}</p>`}
+            </fieldset>
+            <button type="submit" class="primary" ${editing || choices.length ? '' : 'disabled'}>${word(editing ? 'approveButton' : 'createCredentials')}</button>
+            ${editing ? `<button type="button" class="secondary" id="cancel-edit">${word('cancel')}</button>` : ''}
+            <p id="approval-notice" class="notice" role="status"></p>
+          </form>
+        `}
       </section>
       <section aria-labelledby="student-accounts-heading">
         <h2 id="student-accounts-heading">${word('studentAccounts')}</h2>
-        ${items ? `<ul class="manage-list">${items}</ul>` : `<p class="empty">${word('noStudents')}</p>`}
+        ${state.students.length ? `<div class="student-filters" id="student-filters">
+          <label class="field">${word('filterSubject')}
+            <select name="subject"><option value="">${word('allSubjects')}</option>
+              ${state.subjects.map(subject => `<option value="${subject.id}" ${filters.subject === String(subject.id) ? 'selected' : ''}>${escapeHTML(subject.name)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">${word('joinedDate')}<input type="date" name="date" value="${escapeHTML(filters.date)}"></label>
+          <label class="field">${word('sortStudents')}<select name="sort">
+            <option value="newest" ${filters.sort === 'newest' ? 'selected' : ''}>${word('newestFirst')}</option>
+            <option value="oldest" ${filters.sort === 'oldest' ? 'selected' : ''}>${word('oldestFirst')}</option>
+          </select></label>
+        </div>` : ''}
+        <div id="student-results">${studentResults()}</div>
       </section>
     </div>`
 }
@@ -373,7 +429,7 @@ function dialogTemplate() {
         </div>
         <div class="player-frame">
           <video controls playsinline controlslist="nodownload noremoteplayback nofullscreen" disablepictureinpicture disableremoteplayback preload="metadata">${word('videoFallback')}</video>
-          ${state.session.user.role === 'student' ? `<span class="watermark" dir="ltr" aria-hidden="true">${escapeHTML(state.session.user.email)}</span>` : ''}
+          ${state.session.user.role === 'student' ? `<span class="watermark" dir="ltr" aria-hidden="true">${escapeHTML(state.session.user.username)}</span>` : ''}
         </div>
         <p class="notice" id="player-notice" role="status"></p>
       </div>
@@ -567,28 +623,63 @@ async function upload(form) {
 
 async function approve(form) {
   const fields = new FormData(form)
-  const data = {
-    email: fields.get('email'),
-    password: fields.get('password'),
-    subjectIds: fields.getAll('subjectIds').map(Number)
-  }
+  const editing = state.editing
+  const subjectIds = fields.getAll('subjectIds').map(Number)
   const notice = document.querySelector('#approval-notice')
-  if (!state.editing && !data.subjectIds.length) {
+  if (!editing && !subjectIds.length) {
     setNotice(notice, t('invalidSubject'))
     return
   }
   setNotice(notice, '')
   setBusy(form, true, 'saving')
   try {
-    await request('/api/students', { method: 'POST', data })
+    const result = await request('/api/students', editing
+      ? { method: 'PUT', data: { username: editing.username, subjectIds } }
+      : { method: 'POST', data: { name: fields.get('name'), subjectIds } })
+    if (editing) {
+      state.students = state.students.map(student => student.username === editing.username ? result.student : student)
+    } else {
+      state.students.unshift(result.student)
+      state.newCredentials = result.credentials
+    }
     state.editing = null
-    await loadData()
-    state.notice = 'approved'
+    state.notice = editing ? 'approved' : null
     render()
   } catch (error) {
     if (!sessionExpired(error)) setNotice(notice, errorText(error))
   } finally {
-    setBusy(form, false, 'approveButton')
+    setBusy(form, false, editing ? 'approveButton' : 'createCredentials')
+  }
+}
+
+async function changeStudentPassword(form) {
+  const notice = document.querySelector('#password-notice')
+  const password = new FormData(form).get('password')
+  setBusy(form, true, 'saving')
+  try {
+    await request('/api/students/password', {
+      method: 'POST', data: { username: state.passwordStudent.username, password }
+    })
+    state.passwordStudent = null
+    state.notice = 'passwordChanged'
+    render()
+  } catch (error) {
+    if (!sessionExpired(error)) setNotice(notice, errorText(error))
+  } finally {
+    setBusy(form, false, 'changePassword')
+  }
+}
+
+async function copyCredentials() {
+  const credentials = state.newCredentials
+  if (!credentials) return
+  const notice = document.querySelector('#copy-notice')
+  try {
+    await navigator.clipboard.writeText(t('studentId') + ': ' + credentials.username + '\n' +
+      t('password') + ': ' + credentials.password)
+    setNotice(notice, t('credentialsCopied'), true)
+  } catch {
+    setNotice(notice, t('credentialsCopyFailed'))
   }
 }
 
@@ -679,7 +770,7 @@ function openPlayer(id) {
 }
 
 async function adminAction(button) {
-  const { tab, edit, revoke, remove, subjectAvailability, deleteSubject, resetDevice } = button.dataset
+  const { tab, edit, revoke, remove, subjectAvailability, deleteSubject, resetDevice, changePassword } = button.dataset
   const notice = document.querySelector('#admin-notice')
   button.disabled = true
   try {
@@ -694,21 +785,27 @@ async function adminAction(button) {
         throw error
       }
       state.editing = null
+      state.passwordStudent = null
+      state.newCredentials = null
       state.notice = null
-    } else if (edit) {
-      state.editing = state.students.find(student => student.email === edit)
+    } else if (edit || changePassword) {
+      const student = state.students.find(student => student.username === (edit || changePassword))
+      state.editing = edit ? student : null
+      state.passwordStudent = changePassword ? student : null
+      state.newCredentials = null
       state.notice = null
     } else if (button.id === 'cancel-edit') {
       state.editing = null
+      state.passwordStudent = null
     } else if (resetDevice) {
-      if (!window.confirm(t('resetDeviceConfirm', { email: resetDevice }))) return
-      await request('/api/students/device-reset', { method: 'POST', data: { email: resetDevice } })
+      if (!window.confirm(t('resetDeviceConfirm', { username: resetDevice }))) return
+      await request('/api/students/device-reset', { method: 'POST', data: { username: resetDevice } })
       await loadData()
       state.editing = null
       state.notice = 'deviceReset'
     } else if (revoke) {
-      if (!window.confirm(t('revokeConfirm', { email: revoke }))) return
-      await request('/api/students', { method: 'PATCH', data: { email: revoke, active: false } })
+      if (!window.confirm(t('revokeConfirm', { username: revoke }))) return
+      await request('/api/students', { method: 'PATCH', data: { username: revoke, active: false } })
       await loadData()
       state.editing = null
       state.notice = 'revoked'
@@ -732,7 +829,8 @@ async function adminAction(button) {
       state.notice = 'removed'
     }
     render()
-    if (edit) document.querySelector('#approval-form input[name="password"]')?.focus()
+    if (edit) document.querySelector('#approval-form input[type="checkbox"]')?.focus()
+    if (changePassword) document.querySelector('#student-password-form input')?.focus()
     if (tab) document.querySelector('[data-tab="' + tab + '"]')?.focus()
   } catch (error) {
     if (!sessionExpired(error)) setNotice(notice, errorText(error))
@@ -751,6 +849,10 @@ main.addEventListener('input', event => {
 
 main.addEventListener('change', event => {
   const input = event.target
+  if (input.closest('#student-filters')) {
+    state.studentFilters[input.name] = input.value
+    document.querySelector('#student-results').innerHTML = studentResults()
+  }
   if (input.type === 'file') {
     input.previousElementSibling.textContent = input.files[0]?.name ?? t('selectVideo')
   }
@@ -762,6 +864,7 @@ main.addEventListener('submit', event => {
   if (form.id === 'login-form') login(form)
   if (form.id === 'upload-form') upload(form)
   if (form.id === 'approval-form') approve(form)
+  if (form.id === 'student-password-form') changeStudentPassword(form)
   if (form.id === 'subject-form') saveSubject(form)
   if (form.dataset.moveLecture) moveLecture(form)
 })
@@ -775,6 +878,8 @@ main.addEventListener('click', event => {
     password.type = show ? 'text' : 'password'
     button.setAttribute('aria-pressed', String(show))
     button.textContent = t(show ? 'hide' : 'show')
+  } else if (button.id === 'copy-credentials') {
+    copyCredentials()
   } else if (button.id === 'retry') {
     initialize()
   } else if (button.id === 'fullscreen-player') {
@@ -783,7 +888,7 @@ main.addEventListener('click', event => {
     document.querySelector('#player-dialog').close()
   } else if (button.dataset.play) {
     openPlayer(button.dataset.play)
-  } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-revoke], [data-remove], [data-subject-availability], [data-delete-subject], [data-reset-device], #cancel-edit')) {
+  } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-revoke], [data-remove], [data-subject-availability], [data-delete-subject], [data-reset-device], [data-change-password], #cancel-edit')) {
     adminAction(button)
   }
 })

@@ -139,13 +139,64 @@ function badInput(message) {
   throw new HttpError(400, 'INVALID_INPUT', message);
 }
 
-function emailAddress(value) {
-  if (typeof value !== 'string') badInput('أدخل بريدًا إلكترونيًا صالحًا.');
-  const email = value.trim().toLowerCase();
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) {
-    badInput('أدخل بريدًا إلكترونيًا صالحًا.');
+function normalizeUsername(value) {
+  if (typeof value !== 'string') return '';
+  return value.trim().toLowerCase()
+    .replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, digit => String(digit.charCodeAt(0) - 0x6f0));
+}
+
+const usernamePattern = /^[a-z0-9][a-z0-9._-]{2,39}$/;
+const studentIdPattern = /^[0-9]{8}$/;
+
+// Preserve the legacy account keys used by subscriptions, sessions, and device locks.
+if (!db.prepare('PRAGMA table_info(users)').all().some(column => column.name === 'username')) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(`
+      ALTER TABLE users ADD COLUMN username TEXT;
+      ALTER TABLE users ADD COLUMN display_name TEXT;
+      CREATE UNIQUE INDEX users_by_username ON users(username);
+    `);
+    const assignUsername = db.prepare('UPDATE users SET username = ?, display_name = ? WHERE email = ?');
+    for (const user of db.prepare("SELECT email FROM users WHERE role = 'admin' ORDER BY email").all()) {
+      const name = user.email.split('@')[0];
+      assignUsername.run(chooseInstructorUsername(name), name, user.email);
+    }
+    for (const user of db.prepare("SELECT email FROM users WHERE role = 'student' ORDER BY email").all()) {
+      assignUsername.run(generateStudentId(), user.email.split('@')[0], user.email);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
   }
-  return email;
+}
+
+function generateStudentId() {
+  const inUse = db.prepare('SELECT 1 FROM users WHERE username = ?');
+  let id;
+  do {
+    id = String(randomInt(10_000_000, 100_000_000));
+  } while (inUse.get(id));
+  return id;
+}
+
+function chooseInstructorUsername(name) {
+  const candidate = normalizeUsername(name);
+  const base = usernamePattern.test(candidate) ? candidate.slice(0, 35) : 'instructor';
+  const inUse = db.prepare('SELECT 1 FROM users WHERE username = ?');
+  let username = base;
+  for (let suffix = 2; inUse.get(username); suffix++) username = base + '-' + suffix;
+  return username;
+}
+
+function findStudent(value) {
+  const username = normalizeUsername(value);
+  const student = studentIdPattern.test(username) &&
+    db.prepare("SELECT * FROM users WHERE role = 'student' AND username = ?").get(username);
+  if (!student) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على حساب الطالب.');
+  return student;
 }
 
 function validateNewPassword(value) {
@@ -166,28 +217,34 @@ async function verifyPassword(value, stored) {
   return timingSafeEqual(hash, Buffer.from(expected, 'hex'));
 }
 
-const adminEmail = process.env.ADMIN_EMAIL;
+const legacyAdminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+const configuredAdmin = process.env.ADMIN_USERNAME;
 const adminPassword = process.env.ADMIN_PASSWORD;
-if (Boolean(adminEmail) !== Boolean(adminPassword)) {
-  throw new Error('Set both ADMIN_EMAIL and ADMIN_PASSWORD to configure the instructor account.');
+const adminLoginProvided = Boolean(configuredAdmin || legacyAdminEmail);
+if (adminLoginProvided !== Boolean(adminPassword)) {
+  throw new Error('Set ADMIN_USERNAME and ADMIN_PASSWORD to configure the instructor account.');
 }
-if (adminEmail && adminPassword) {
-  const email = emailAddress(adminEmail);
+if (adminLoginProvided) {
   validateNewPassword(adminPassword);
-  const existing = db.prepare('SELECT role, password FROM users WHERE email = ?').get(email);
-  if (existing?.role === 'student') {
-    throw new Error('The configured instructor email already belongs to a student account.');
-  }
+  const existing = configuredAdmin
+    ? db.prepare('SELECT * FROM users WHERE username = ?').get(normalizeUsername(configuredAdmin))
+    : db.prepare('SELECT * FROM users WHERE email = ?').get(legacyAdminEmail);
+  const username = configuredAdmin ? normalizeUsername(configuredAdmin)
+    : existing?.username ?? chooseInstructorUsername(legacyAdminEmail.split('@')[0]);
+  if (!usernamePattern.test(username)) throw new Error('ADMIN_USERNAME must contain 3–40 letters, digits, dots, dashes or underscores.');
+  if (existing?.role === 'student') throw new Error('The configured instructor username belongs to a student.');
   if (!existing) {
     db.prepare(`
-      INSERT INTO users (email, role, password, created_at) VALUES (?, 'admin', ?, ?)
-    `).run(email, await hashPassword(adminPassword), new Date().toISOString());
+      INSERT INTO users (email, username, display_name, role, password, created_at)
+      VALUES (?, ?, ?, 'admin', ?, ?)
+    `).run(configuredAdmin ? randomUUID() : legacyAdminEmail, username, username,
+      await hashPassword(adminPassword), new Date().toISOString());
   } else if (!(await verifyPassword(adminPassword, existing.password))) {
     const password = await hashPassword(adminPassword);
     db.exec('BEGIN IMMEDIATE');
     try {
-      db.prepare('UPDATE users SET password = ? WHERE email = ?').run(password, email);
-      db.prepare('DELETE FROM sessions WHERE email = ?').run(email);
+      db.prepare('UPDATE users SET password = ? WHERE email = ?').run(password, existing.email);
+      db.prepare('DELETE FROM sessions WHERE email = ?').run(existing.email);
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
@@ -196,7 +253,7 @@ if (adminEmail && adminPassword) {
   }
 }
 if (!db.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
-  throw new Error('Set ADMIN_EMAIL and ADMIN_PASSWORD before the first start.');
+  throw new Error('Set ADMIN_USERNAME and ADMIN_PASSWORD before the first start.');
 }
 if (process.argv.includes('--initialize')) {
   db.close();
@@ -217,8 +274,9 @@ const studentDevices = {
     WHERE email = ? RETURNING *
   `),
   alerts: db.prepare(`
-    SELECT email, blocked_attempts, last_blocked_at
-    FROM student_devices WHERE blocked_attempts >= ? ORDER BY last_blocked_at DESC
+    SELECT u.username, u.display_name, d.blocked_attempts, d.last_blocked_at
+    FROM student_devices d JOIN users u ON u.email = d.email
+    WHERE d.blocked_attempts >= ? ORDER BY d.last_blocked_at DESC
   `),
   reset: db.prepare('DELETE FROM student_devices WHERE email = ?'),
 };
@@ -289,7 +347,8 @@ function hasAccess(user) {
 
 function publicUser(user) {
   return {
-    email: user.email,
+    username: user.username,
+    name: user.display_name,
     role: user.role,
     subjects: user.role === 'student' ? subjects.forStudent.all(user.email, 0).map(publicSubject) : [],
   };
@@ -397,25 +456,26 @@ async function signIn(req, res) {
   const ip = clientIp(req);
   limitLogin('ip:' + (ip || req.socket.remoteAddress), 120, 60_000);
   const body = await readJson(req);
-  const email = emailAddress(body.email);
-  if (!['student', 'admin'].includes(body.role) ||
+  const username = normalizeUsername(body.username);
+  if (!usernamePattern.test(username) || !['student', 'admin'].includes(body.role) ||
       typeof body.password !== 'string' || body.password.length > 256) {
-    badInput('أدخل البريد الإلكتروني وكلمة المرور ونوع الحساب.');
+    badInput('أدخل اسم المستخدم وكلمة المرور ونوع الحساب.');
   }
-  const registered = body.role === 'student' && studentDevices.find.get(email);
-  const knownBrowser = registered && registered.token_hash === requestDeviceHash(req, email);
-  const accountLimitKey = 'email:' + email + (knownBrowser ? ':registered' : '');
+  const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+  const registered = user?.role === 'student' && studentDevices.find.get(user.email);
+  const knownBrowser = registered && registered.token_hash === requestDeviceHash(req, user.email);
+  const accountLimitKey = 'username:' + username + (knownBrowser ? ':registered' : '');
   limitLogin(accountLimitKey, 8, 5 * 60_000);
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
   const passwordOk = await verifyPassword(body.password, user?.password ?? dummyPassword);
   if (!user || !passwordOk || user.role !== body.role) {
-    throw new HttpError(401, 'INVALID_LOGIN', 'البريد الإلكتروني أو كلمة المرور غير صحيحة.');
+    throw new HttpError(401, 'INVALID_LOGIN', 'اسم المستخدم أو كلمة المرور غير صحيحة.');
   }
 
+  const { email } = user;
   // Password or access could have changed while scrypt was running.
   const current = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
   if (!current || current.password !== user.password) {
-    throw new HttpError(401, 'INVALID_LOGIN', 'البريد الإلكتروني أو كلمة المرور غير صحيحة.');
+    throw new HttpError(401, 'INVALID_LOGIN', 'اسم المستخدم أو كلمة المرور غير صحيحة.');
   }
   requireUser(current);
   const cookies = [];
@@ -458,7 +518,8 @@ async function signIn(req, res) {
 function publicStudent(row) {
   const device = studentDevices.find.get(row.email);
   return {
-    email: row.email,
+    username: row.username,
+    name: row.display_name,
     subjects: subjects.forStudent.all(row.email, 1).map(publicSubject),
     active: hasAccess(row),
     createdAt: row.created_at,
@@ -519,41 +580,53 @@ function deleteSubject(res, id) {
   res.writeHead(204).end();
 }
 
-async function saveStudentSubscriptions(req, res) {
-  const body = await readJson(req);
-  const email = emailAddress(body.email);
-  if (!Array.isArray(body.subjectIds) || body.subjectIds.length > 1000 ||
-      body.subjectIds.some(id => !Number.isSafeInteger(id) || id < 1)) {
+function readSubjectIds(value) {
+  if (!Array.isArray(value) || value.length > 1000 ||
+      value.some(id => !Number.isSafeInteger(id) || id < 1)) {
     badInput('حدّد المواد المشترك بها الطالب.');
   }
-  const subjectIds = new Set(body.subjectIds);
-  let password;
-  if (body.password !== '' && body.password !== undefined) {
-    validateNewPassword(body.password);
-    password = await hashPassword(body.password);
-  }
+  return new Set(value);
+}
+
+async function createStudent(req, res) {
+  const body = await readJson(req);
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  if (!name || name.length > 120) badInput('أدخل اسم الطالب بما لا يزيد عن ١٢٠ حرفًا.');
+  const subjectIds = readSubjectIds(body.subjectIds);
+  if (!subjectIds.size) badInput('اختر مادة واحدة على الأقل للطالب الجديد.');
+  const password = randomBytes(9).toString('base64url');
+  const passwordHash = await hashPassword(password);
   requireUser(getSession(req), 'admin');
-  const existing = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
-  if (existing?.role === 'admin') {
-    throw new HttpError(409, 'EMAIL_IN_USE', 'هذا البريد الإلكتروني مرتبط بحساب مُدرّس.');
-  }
-  if (!existing && !password) validateNewPassword(body.password);
-  if (!existing && !subjectIds.size) {
-    throw new HttpError(400, 'INVALID_SUBJECT', 'اختر مادة واحدة على الأقل للطالب الجديد.');
-  }
   db.exec('BEGIN IMMEDIATE');
   let student;
+  try {
+    for (const id of subjectIds) requireActiveSubject(id);
+    student = db.prepare(`
+      INSERT INTO users (email, username, display_name, role, password, created_at)
+      VALUES (?, ?, ?, 'student', ?, ?) RETURNING *
+    `).get(randomUUID(), generateStudentId(), name, passwordHash, new Date().toISOString());
+    for (const id of subjectIds) subjects.grant.run(student.email, id);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  json(res, 201, { student: publicStudent(student), credentials: { username: student.username, password } });
+}
+
+async function saveStudentSubscriptions(req, res) {
+  const body = await readJson(req);
+  const subjectIds = readSubjectIds(body.subjectIds);
+  requireUser(getSession(req), 'admin');
+  const student = findStudent(body.username);
+  const { email } = student;
+  db.exec('BEGIN IMMEDIATE');
   try {
     const assigned = new Set(subjects.forStudent.all(email, 1).map(subject => subject.id));
     for (const id of subjectIds) {
       if (!assigned.has(id)) requireActiveSubject(id);
     }
-    student = db.prepare(`
-      INSERT INTO users (email, role, password, created_at)
-      VALUES (?, 'student', ?, ?)
-      ON CONFLICT(email) DO UPDATE SET password = excluded.password, active = 1
-      RETURNING *
-    `).get(email, password ?? existing?.password, new Date().toISOString());
+    db.prepare('UPDATE users SET active = 1 WHERE email = ?').run(email);
     subjects.clearGrants.run(email);
     for (const id of subjectIds) subjects.grant.run(email, id);
     db.exec('COMMIT');
@@ -561,16 +634,30 @@ async function saveStudentSubscriptions(req, res) {
     db.exec('ROLLBACK');
     throw error;
   }
-  if (password && existing) revokeSessions(email);
-  else stopStreams(stream => stream.email === email && !subjectIds.has(stream.subjectId));
-  json(res, existing ? 200 : 201, { student: publicStudent(student) });
+  stopStreams(stream => stream.email === email && !subjectIds.has(stream.subjectId));
+  json(res, 200, { student: publicStudent({ ...student, active: 1 }) });
+}
+
+async function changeStudentPassword(req, res) {
+  const body = await readJson(req);
+  if (typeof body.password !== 'string' || body.password.length < 10 || body.password.length > 12) {
+    badInput('استخدم كلمة مرور من ١٠ إلى ١٢ حرفًا.');
+  }
+  const hash = await hashPassword(body.password);
+  requireUser(getSession(req), 'admin');
+  const student = findStudent(body.username);
+  db.prepare('UPDATE users SET password = ? WHERE email = ?').run(hash, student.email);
+  revokeSessions(student.email);
+  loginAttempts.delete('username:' + student.username);
+  loginAttempts.delete('username:' + student.username + ':registered');
+  res.writeHead(204).end();
 }
 
 async function revokeStudent(req, res) {
   const body = await readJson(req);
-  const email = emailAddress(body.email);
   if (body.active !== false) badInput('لتجديد اشتراك الطالب، أعد تفعيله.');
   requireUser(getSession(req), 'admin');
+  const { email } = findStudent(body.username);
   db.exec('BEGIN IMMEDIATE');
   let student;
   try {
@@ -865,34 +952,37 @@ async function route(req, res) {
   if (method === 'GET' && pathname === '/api/device-alerts') {
     requireUser(session, 'admin');
     const alerts = studentDevices.alerts.all(deviceAlertThreshold).map(row => ({
-      email: row.email, attempts: row.blocked_attempts, lastAttempt: row.last_blocked_at,
+      username: row.username, name: row.display_name, attempts: row.blocked_attempts, lastAttempt: row.last_blocked_at,
     }));
     return json(res, 200, { alerts });
   }
   if (method === 'POST' && pathname === '/api/students/device-reset') {
     requireUser(session, 'admin');
     requireCsrf(req, session);
-    const { email: address } = await readJson(req);
+    const body = await readJson(req);
     requireUser(getSession(req), 'admin');
-    const email = emailAddress(address);
-    if (!db.prepare("SELECT 1 FROM users WHERE email = ? AND role = 'student'").get(email)) {
-      throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على حساب الطالب.');
-    }
+    const { email, username } = findStudent(body.username);
     studentDevices.reset.run(email);
     revokeSessions(email);
-    loginAttempts.delete('email:' + email);
-    loginAttempts.delete('email:' + email + ':registered');
+    loginAttempts.delete('username:' + username);
+    loginAttempts.delete('username:' + username + ':registered');
     res.writeHead(204).end();
     return;
+  }
+  if (method === 'POST' && pathname === '/api/students/password') {
+    requireUser(session, 'admin');
+    requireCsrf(req, session);
+    return changeStudentPassword(req, res);
   }
   if (pathname === '/api/students') {
     requireUser(session, 'admin');
     if (method === 'GET') {
-      const students = db.prepare("SELECT * FROM users WHERE role = 'student' ORDER BY email").all();
+      const students = db.prepare("SELECT * FROM users WHERE role = 'student' ORDER BY created_at DESC, username").all();
       return json(res, 200, { students: students.map(publicStudent) });
     }
     requireCsrf(req, session);
-    if (method === 'POST') return saveStudentSubscriptions(req, res);
+    if (method === 'POST') return createStudent(req, res);
+    if (method === 'PUT') return saveStudentSubscriptions(req, res);
     if (method === 'PATCH') return revokeStudent(req, res);
   }
   if (pathname === '/api/lectures') {

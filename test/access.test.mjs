@@ -17,8 +17,8 @@ test('student lectures and video ranges require a subscription to their subject'
   const { port } = freePort.address();
   await new Promise((resolve) => freePort.close(resolve));
 
-  const adminEmail = 'teacher@example.test';
-  const studentEmail = 'student@example.test';
+  const adminUsername = 'teacher';
+  const adminPassword = 'test-instructor-password';
   const server = spawn(process.execPath, ['server.mjs'], {
     cwd: new URL('../', import.meta.url),
     env: {
@@ -29,8 +29,8 @@ test('student lectures and video ranges require a subscription to their subject'
       PUBLIC_ORIGIN: '',
       COOKIE_SECURE: '0',
       TRUSTED_PROXY_IPS: '127.0.0.1',
-      ADMIN_EMAIL: adminEmail,
-      ADMIN_PASSWORD: 'test-instructor-password',
+      ADMIN_USERNAME: adminUsername,
+      ADMIN_PASSWORD: adminPassword,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -61,11 +61,11 @@ test('student lectures and video ranges require a subscription to their subject'
   assert.ok(ready, output);
 
   const json = { 'Content-Type': 'application/json' };
-  const login = async (email, role) => {
+  const login = async (username, password, role, headers = {}) => {
     const response = await get('/api/login', {
       method: 'POST',
-      headers: json,
-      body: JSON.stringify({ email, password: 'test-' + (role === 'admin' ? 'instructor' : 'student') + '-password', role }),
+      headers: { ...json, ...headers },
+      body: JSON.stringify({ username, password, role }),
     });
     assert.equal(response.status, 200);
     const { user, csrfToken } = await response.json();
@@ -73,7 +73,7 @@ test('student lectures and video ranges require a subscription to their subject'
     return { Cookie: response.headers.getSetCookie().map(cookie => cookie.split(';')[0]).join('; '), 'X-CSRF-Token': csrfToken };
   };
 
-  const instructor = await login(adminEmail, 'admin');
+  const instructor = await login(adminUsername, adminPassword, 'admin');
   const createSubject = async (name) => {
     const response = await get('/api/subjects', {
       method: 'POST', headers: { ...instructor, ...json }, body: JSON.stringify({ name }),
@@ -83,13 +83,25 @@ test('student lectures and video ranges require a subscription to their subject'
   };
   const mathematics = await createSubject('رياضيات');
   const physics = await createSubject('فيزياء');
-  const grant = (subjectIds, password) => ({
+  const createStudent = await get('/api/students', {
     method: 'POST',
     headers: { ...instructor, ...json },
-    body: JSON.stringify({ email: studentEmail, subjectIds, password }),
+    body: JSON.stringify({ name: 'طالب اختباري', subjectIds: [mathematics.id] }),
   });
-  assert.equal((await get('/api/students', grant([mathematics.id], 'test-student-password'))).status, 201);
-  const student = await login(studentEmail, 'student');
+  assert.equal(createStudent.status, 201);
+  const { student: createdStudent, credentials } = await createStudent.json();
+  const { username: studentId, password: studentPassword } = credentials;
+  assert.match(studentId, /^\d{8}$/);
+  assert.equal(studentPassword.length, 12);
+  assert.equal(createdStudent.username, studentId);
+  assert.equal(createdStudent.name, 'طالب اختباري');
+  assert.ok(Number.isFinite(Date.parse(createdStudent.createdAt)));
+  const grant = (subjectIds) => ({
+    method: 'PUT',
+    headers: { ...instructor, ...json },
+    body: JSON.stringify({ username: studentId, subjectIds }),
+  });
+  const student = await login(studentId, studentPassword, 'student');
   assert.equal((await get('/api/students', { headers: student })).status, 403);
   const withoutCsrf = await get('/api/students', { ...grant([mathematics.id]), headers: { ...json, Cookie: instructor.Cookie } });
   assert.equal(withoutCsrf.status, 403);
@@ -171,12 +183,12 @@ test('student lectures and video ranges require a subscription to their subject'
   const attemptStudentLogin = (password, headers = {}) => get('/api/login', {
     method: 'POST',
     headers: { ...json, ...headers },
-    body: JSON.stringify({ email: studentEmail, password, role: 'student' }),
+    body: JSON.stringify({ username: studentId, password, role: 'student' }),
   });
   const registeredCookie = student.Cookie.split('; ').find(cookie => cookie.startsWith('lec_device='));
   assert.ok(registeredCookie);
   const changedIp = { Cookie: registeredCookie, 'X-Real-IP': '192.0.2.11' };
-  const knownLogin = await attemptStudentLogin('test-student-password', changedIp);
+  const knownLogin = await attemptStudentLogin(studentPassword, changedIp);
   assert.equal(knownLogin.status, 200);
   const knownSession = knownLogin.headers.getSetCookie().map(cookie => cookie.split(';')[0]).join('; ');
   assert.ok(knownSession.includes(registeredCookie));
@@ -190,7 +202,7 @@ test('student lectures and video ranges require a subscription to their subject'
 
   const alerts = async () => (await (await get('/api/device-alerts', { headers: instructor })).json()).alerts;
   for (let attempts = 1; attempts <= 4; attempts++) {
-    const blocked = await attemptStudentLogin('test-student-password');
+    const blocked = await attemptStudentLogin(studentPassword);
     assert.equal(blocked.status, 403);
     const result = await blocked.json();
     assert.equal(result.code, 'DEVICE_MISMATCH');
@@ -200,24 +212,36 @@ test('student lectures and video ranges require a subscription to their subject'
     assert.equal((await get(media, { method: 'HEAD', headers: { Cookie: knownSession } })).status, 200);
   }
   const [alert] = await alerts();
-  assert.equal(alert.email, studentEmail);
+  assert.equal(alert.username, studentId);
   assert.equal(alert.attempts, 4);
   assert.ok(alert.lastAttempt);
 
   const reset = await get('/api/students/device-reset', {
-    method: 'POST', headers: { ...instructor, ...json }, body: JSON.stringify({ email: studentEmail }),
+    method: 'POST', headers: { ...instructor, ...json }, body: JSON.stringify({ username: studentId }),
   });
   assert.equal(reset.status, 204);
   assert.deepEqual(await alerts(), []);
   assert.equal((await get(media, { headers: { Cookie: knownSession } })).status, 401);
-  const recoveredSession = await login(studentEmail, 'student');
+  const recoveredSession = await login(studentId, studentPassword, 'student');
   assert.ok(!recoveredSession.Cookie.includes(registeredCookie));
   assert.equal((await get(media, { headers: recoveredSession, method: 'HEAD' })).status, 200);
+  const updatePassword = (password) => get('/api/students/password', {
+    method: 'POST',
+    headers: { ...instructor, ...json },
+    body: JSON.stringify({ username: studentId, password, newUsername: '99999999' }),
+  });
+  assert.equal((await updatePassword('thirteenchars')).status, 400);
+  const newPassword = 'anotherPass1';
+  assert.equal((await updatePassword(newPassword)).status, 204);
+  assert.equal((await get(media, { headers: recoveredSession })).status, 401);
+  assert.equal((await attemptStudentLogin(studentPassword, recoveredSession)).status, 401);
+  const rotatedSession = await login(studentId, newPassword, 'student', recoveredSession);
+  assert.equal((await get(media, { headers: rotatedSession })).status, 200);
   const revoke = await get('/api/students', {
     method: 'PATCH',
     headers: { ...instructor, ...json },
-    body: JSON.stringify({ email: studentEmail, active: false }),
+    body: JSON.stringify({ username: studentId, active: false }),
   });
   assert.ok(revoke.ok);
-  assert.ok([401, 403].includes((await get(media, { headers: recoveredSession })).status));
+  assert.ok([401, 403].includes((await get(media, { headers: rotatedSession })).status));
 });

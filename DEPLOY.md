@@ -22,13 +22,13 @@ Then run these commands in Bash:
 docker compose build app
 docker compose up -d caddy
 
-read -r -p 'Instructor email: ' ADMIN_EMAIL
+read -r -p 'Instructor username: ' ADMIN_USERNAME
 read -r -s -p 'Instructor password: ' ADMIN_PASSWORD
 printf '\n'
-ADMIN_EMAIL="$ADMIN_EMAIL" ADMIN_PASSWORD="$ADMIN_PASSWORD" \
-  docker compose run --rm --no-deps -e ADMIN_EMAIL -e ADMIN_PASSWORD \
+ADMIN_USERNAME="$ADMIN_USERNAME" ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+  docker compose run --rm --no-deps -e ADMIN_USERNAME -e ADMIN_PASSWORD \
   app node server.mjs --initialize
-unset ADMIN_EMAIL ADMIN_PASSWORD
+unset ADMIN_USERNAME ADMIN_PASSWORD
 
 docker compose up -d app
 docker compose ps

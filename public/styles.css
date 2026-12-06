@@ -122,6 +122,9 @@ textarea { resize: vertical; min-height: 96px; }
 .empty { background: #f3ebe2; border: 1px dashed #d2bca8; border-radius: 8px; color: var(--muted); padding: 25px; }
 .admin-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: clamp(20px, 4vw, 56px); align-items: start; }
 .panel { background: var(--white); border: 1px solid var(--line); border-radius: 8px; padding: clamp(18px, 3vw, 34px); }
+.student-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.student-credentials { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; margin-block-end: 18px; padding: 14px; }
+.student-credentials h3 { margin-block-start: 0; }
 .device-alerts { margin-block-end: 24px; border-inline-start: 3px solid var(--gold); }
 .tabs { display: inline-flex; padding: 4px; gap: 4px; background: #f0e5dc; border-radius: 7px; margin-bottom: 24px; }
 .tabs button { border: 0; background: transparent; white-space: nowrap; }
