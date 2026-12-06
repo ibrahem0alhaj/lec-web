@@ -25,9 +25,17 @@ button:disabled { cursor: wait; opacity: .65; }
 .skip-link { position: fixed; inset: 10px auto auto 10px; transform: translateY(-150%); padding: 8px 14px; z-index: 9; background: var(--white); }
 .skip-link:focus { transform: none; }
 .site-header, .site-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-inline: clamp(20px, 5.2vw, 76px); }
-.site-header { height: 88px; border-bottom: 1px solid var(--line); }
+.site-header { height: 88px; border-bottom: 1px solid var(--line); background: var(--paper); }
 .brand { display: inline-flex; align-items: center; gap: 13px; font: bold clamp(17px, 2vw, 22px)/1.2 var(--serif); letter-spacing: -.025em; text-decoration: none; color: var(--burgundy-dark); }
-.brand-mark { width: 64px; height: auto; flex: none; display: block; border-radius: 4px; }
+.brand-mark {
+  width: 64px;
+  height: auto;
+  flex: none;
+  display: block;
+  /* Lift the cream border to white so it blends into the page color. */
+  filter: brightness(1.1);
+  mix-blend-mode: multiply;
+}
 .header-actions { display: flex; align-items: center; gap: 16px; }
 .secondary:hover { background: #f1e6dc; }
 .site-footer { min-height: 62px; border-top: 1px solid var(--line); color: var(--muted); font-size: .82rem; }
