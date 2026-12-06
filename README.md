@@ -1,4 +1,4 @@
-# The Lecture Room
+# إشراقة فهم
 
 An Arabic-language website for selling access to recorded university lectures. The instructor collects payments in person, creates individual student logins by email, and sets an access end date. The app uses Node.js 24 and SQLite and has no external package dependencies.
 

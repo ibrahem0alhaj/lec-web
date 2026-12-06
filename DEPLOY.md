@@ -1,4 +1,4 @@
-# Deploy The Lecture Room
+# Deploy إشراقة فهم
 
 Use one Linux VPS with Docker and Docker Compose. The application, SQLite database, and videos can share the server's persistent disk. Start with at least 25 GB of disk and check how much space remains after installing the OS and Docker. For 20 lectures at 0.5 GB each, one full viewing per student across 50 students would use about 500 GB of outbound traffic. Check the plan includes enough transfer for repeat viewing.
 
