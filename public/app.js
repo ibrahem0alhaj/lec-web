@@ -14,7 +14,9 @@ const translations = {
   studentIntro: 'سجّل الدخول برقم الطالب وكلمة المرور اللذين زوّدك بهما المُدرّس.',
   adminIntro: 'سجّل الدخول لرفع المحاضرات وإدارة اشتراكات المواد.',
   adminNote: 'هذه الصفحة مخصصة لحساب المُدرّس.',
-  library: 'مكتبة المحاضرات', noSubscriptions: 'لم يُفعّل المُدرّس اشتراكك في أي مادة بعد.', noAssignedSubjects: 'لا توجد مواد معيّنة.',
+  library: 'مكتبة المحاضرات', welcomeStudent: 'أهلًا، {name}',
+  mySubjects: 'موادي', lectureCount: 'عدد المحاضرات: {count}',
+  subjectEmpty: 'لم تُنشر محاضرات لهذه المادة بعد.', noSubscriptions: 'لم يُفعّل المُدرّس اشتراكك في أي مادة بعد.', noAssignedSubjects: 'لا توجد مواد معيّنة.',
   subjects: 'المواد', studentSubjects: 'المواد المشترك بها', selectSubject: 'اختر مادة',
   pricing: 'سعر الاشتراك', firstMidterm: 'الاختبار النصفي الأول',
   secondMidterm: 'الاختبار النصفي الثاني', final: 'الاختبار النهائي',
@@ -186,35 +188,55 @@ function authTemplate() {
 }
 
 function lectureCards(lectures) {
-  if (!lectures.length) return `<p class="empty">${word('emptyLectures')}</p>`
-  return `<div class="card-grid">${lectures.map(lecture => {
-    const title = lecture.title
-    const parts = [lecture.subject, lecture.durationMinutes && t('length', { count: lecture.durationMinutes })].filter(Boolean)
-    return `
-      <article class="lecture-card">
-        <button class="lecture-open" type="button" data-play="${escapeHTML(lecture.id)}" aria-label="${word('play', { title })}"><span class="play-icon" aria-hidden="true"></span></button>
-        <div class="lecture-body">
-          ${parts.length ? `<p class="lecture-meta" dir="auto">${escapeHTML(parts.join(' · '))}</p>` : ''}
-          <h3 dir="auto">${escapeHTML(title)}</h3>
-          ${lecture.description ? `<p class="lecture-description" dir="auto">${escapeHTML(lecture.description)}</p>` : ''}
-        </div>
-      </article>`
-  }).join('')}</div>`
+  if (!lectures.length) return `<p class="empty subject-empty">${word('subjectEmpty')}</p>`
+  return `<ul class="card-grid">${lectures.map(lecture => `
+    <li>
+      <button class="lecture-open" type="button" data-play="${escapeHTML(lecture.id)}" aria-label="${word('play', { title: lecture.title })}">
+        <span class="lecture-body">
+          <strong class="lecture-title" dir="auto">${escapeHTML(lecture.title)}</strong>
+          ${lecture.durationMinutes ? `<span class="lecture-meta">${word('length', { count: arabicNumber.format(lecture.durationMinutes) })}</span>` : ''}
+          ${lecture.description ? `<span class="lecture-description" dir="auto">${escapeHTML(lecture.description)}</span>` : ''}
+        </span>
+        <span class="play-icon" aria-hidden="true"></span>
+      </button>
+    </li>
+  `).join('')}</ul>`
 }
 
 function studentTemplate() {
-  const subscriptions = state.session.user.subjects
+  const student = state.session.user
+  const subscriptions = student.subjects
+  const lecturesBySubject = new Map(subscriptions.map(subject => [subject.id, []]))
+  for (const lecture of state.lectures) lecturesBySubject.get(lecture.subjectId)?.push(lecture)
+
   return `
-    <div class="workspace">
-      <header class="workspace-header student-header">
+    <div class="workspace student-library">
+      <header class="student-header">
+        <p class="student-greeting" dir="auto">${word('welcomeStudent', { name: student.name })}</p>
         <h1>${word('library')}</h1>
       </header>
-      ${subscriptions.length ? subscriptions.map(subject => `
-        <section class="subject-section" aria-labelledby="subject-${subject.id}">
-          <h2 id="subject-${subject.id}">${escapeHTML(subject.name)}</h2>
-          ${lectureCards(state.lectures.filter(lecture => lecture.subjectId === subject.id))}
-        </section>
-      `).join('') : `<p class="empty">${word('noSubscriptions')}</p>`}
+      ${subscriptions.length ? `
+        <div class="library-layout">
+          <nav class="library-nav" aria-labelledby="library-nav-heading">
+            <h2 id="library-nav-heading">${word('mySubjects')}</h2>
+            <ul>${subscriptions.map(subject => {
+              const count = arabicNumber.format(lecturesBySubject.get(subject.id).length)
+              return `<li>
+                <a href="#subject-${subject.id}">
+                  <span dir="auto">${escapeHTML(subject.name)}</span>
+                  <span class="subject-count" aria-label="${word('lectureCount', { count })}">${count}</span>
+                </a>
+              </li>`
+            }).join('')}</ul>
+          </nav>
+          <div class="library-subjects">${subscriptions.map(subject => `
+            <section class="subject-section" id="subject-${subject.id}" aria-labelledby="subject-title-${subject.id}" tabindex="-1">
+              <h2 id="subject-title-${subject.id}" dir="auto">${escapeHTML(subject.name)}</h2>
+              ${lectureCards(lecturesBySubject.get(subject.id))}
+            </section>
+          `).join('')}</div>
+        </div>
+      ` : `<p class="empty subject-empty">${word('noSubscriptions')}</p>`}
       ${dialogTemplate()}
     </div>`
 }
@@ -277,7 +299,7 @@ const deviceDate = new Intl.DateTimeFormat('ar-SA-u-ca-gregory', {
   timeStyle: 'short',
   timeZone: 'Asia/Riyadh'
 })
-const deviceCount = new Intl.NumberFormat('ar-SA')
+const arabicNumber = new Intl.NumberFormat('ar-SA')
 
 function renderDeviceAlerts() {
   const container = document.querySelector('#device-alerts')
@@ -289,7 +311,7 @@ function renderDeviceAlerts() {
       <li>
         <div class="item-details">
           <strong dir="auto">${escapeHTML(alert.name)}</strong> <small dir="ltr">${escapeHTML(alert.username)}</small>
-          <small>${word('blockedAttempts', { count: deviceCount.format(alert.attempts) })}</small>
+          <small>${word('blockedAttempts', { count: arabicNumber.format(alert.attempts) })}</small>
           <small>${word('lastDeviceAttempt', { date: deviceDate.format(new Date(alert.lastAttempt)) })}</small>
         </div>
       </li>`).join('')}</ul>` : ''
