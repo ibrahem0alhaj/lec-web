@@ -40,11 +40,19 @@ const translations = {
   failed: 'حدث خطأ. حاول مرة أخرى.', invalidLogin: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
   expired: 'اشتراكك غير نشط. تواصل مع المُدرّس.',
   rateLimit: 'محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.',
-  sessionConflict: 'تم تسجيل الخروج من الجهازين. سجّل الدخول مجددًا من جهاز واحد.',
+  deviceWarning: 'هذا الحساب مرتبط بمتصفح آخر. هذه المحاولة رقم {attempts}. سيصل تنبيه إلى المُدرّس عند المحاولة الرابعة.',
+  deviceWarningNotified: 'هذا الحساب مرتبط بمتصفح آخر. تم تنبيه المُدرّس بعد {attempts} محاولات. تواصل معه إذا غيّرت متصفحك أو جهازك.',
+  deviceAlerts: 'تنبيهات تسجيل الدخول',
+  deviceLinked: 'متصفح مسجّل منذ {date}',
+  deviceUnlinked: 'لم يُسجّل متصفح بعد.',
+  blockedAttempts: 'محاولات من متصفح آخر: {count}',
+  lastDeviceAttempt: 'آخر محاولة: {date}',
+  resetDevice: 'إلغاء ربط المتصفح',
+  resetDeviceConfirm: 'هل تريد إلغاء ربط متصفح {email}؟ سيُسجّل خروجه ويرتبط حسابه بالمتصفح الذي يسجّل الدخول بعد ذلك.',
+  deviceReset: 'تم إلغاء ربط المتصفح ومسح التنبيه.',
   sessionEnded: 'انتهت جلسة المشاهدة. سجّل الدخول مجددًا.',
   fullscreen: 'ملء الشاشة',
   exitFullscreen: 'الخروج من ملء الشاشة',
-  clientIpUnavailable: 'تعذّر التحقق من عنوان الاتصال. حاول مجددًا لاحقًا.',
   forbidden: 'لا تملك صلاحية تنفيذ هذا الإجراء.',
   required: 'سجّل الدخول للمتابعة.', tooLarge: 'اختر ملفًا بحجم 600 ميبيبايت أو أقل.',
   wrongType: 'اختر فيديو بتنسيق MP4 أو WebM.',
@@ -58,8 +66,6 @@ const errorKeys = {
   INVALID_SUBJECT: 'invalidSubject',
   SUBJECT_EXISTS: 'subjectExists',
   SUBJECT_HAS_LECTURES: 'subjectHasLectures',
-  SESSION_CONFLICT: 'sessionConflict',
-  CLIENT_IP_UNAVAILABLE: 'clientIpUnavailable',
   ACCESS_INACTIVE: 'expired',
   RATE_LIMITED: 'rateLimit',
   FORBIDDEN: 'forbidden',
@@ -74,6 +80,7 @@ const state = {
   tab: 'lectures',
   lectures: [],
   students: [],
+  deviceAlerts: [],
   subjects: [],
   editing: null,
   notice: null
@@ -101,7 +108,14 @@ async function request(path, { method = 'GET', data } = {}) {
   if (data) headers['Content-Type'] = 'application/json'
   const response = await fetch(path, { method, headers, body: data ? JSON.stringify(data) : undefined })
   const result = response.status === 204 ? null : await response.json()
-  if (!response.ok) throw Object.assign(new Error(result?.error), { code: result?.code, status: response.status })
+  if (!response.ok) {
+    throw Object.assign(new Error(result?.error), {
+      code: result?.code,
+      status: response.status,
+      attempts: result?.attempts,
+      instructorNotified: result?.instructorNotified
+    })
+  }
   return result
 }
 
@@ -112,6 +126,11 @@ function setNotice(element, message, success = false) {
 }
 
 function errorText(error) {
+  if (error.code === 'DEVICE_MISMATCH') {
+    return t(error.instructorNotified ? 'deviceWarningNotified' : 'deviceWarning', {
+      attempts: new Intl.NumberFormat('ar-SA').format(error.attempts)
+    })
+  }
   return t(errorKeys[error.code] || (error.status === 413 ? 'tooLarge' : error.status === 415 ? 'wrongType' : 'failed'))
 }
 
@@ -233,6 +252,29 @@ function adminLectures() {
     </div>`
 }
 
+const deviceDate = new Intl.DateTimeFormat('ar-SA-u-ca-gregory', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone: 'Asia/Riyadh'
+})
+const deviceCount = new Intl.NumberFormat('ar-SA')
+
+function renderDeviceAlerts() {
+  const container = document.querySelector('#device-alerts')
+  if (!container) return
+  container.hidden = state.deviceAlerts.length === 0
+  container.innerHTML = state.deviceAlerts.length ? `
+    <h2>${word('deviceAlerts')}</h2>
+    <ul class="manage-list">${state.deviceAlerts.map(alert => `
+      <li>
+        <div class="item-details">
+          <strong dir="ltr">${escapeHTML(alert.email)}</strong>
+          <small>${word('blockedAttempts', { count: deviceCount.format(alert.attempts) })}</small>
+          <small>${word('lastDeviceAttempt', { date: deviceDate.format(new Date(alert.lastAttempt)) })}</small>
+        </div>
+      </li>`).join('')}</ul>` : ''
+}
+
 function adminStudents() {
   const editing = state.editing
   const assigned = new Set(editing?.subjects.map(subject => subject.id))
@@ -246,9 +288,11 @@ function adminStudents() {
         <small>${student.subjects.length ? student.subjects.map(subject =>
           escapeHTML(subject.name) + (subject.active ? '' : ' (' + word('hiddenSubject') + ')')
         ).join('، ') : word('noAssignedSubjects')}</small>
+        <small>${student.device ? word('deviceLinked', { date: deviceDate.format(new Date(student.device.linkedAt)) }) : word('deviceUnlinked')}</small>
       </div>
       <div class="item-actions">
         <button type="button" class="text-button" data-edit="${escapeHTML(student.email)}">${word('edit')}</button>
+        ${student.device ? `<button type="button" class="text-button" data-reset-device="${escapeHTML(student.email)}">${word('resetDevice')}</button>` : ''}
         ${student.active ? `<button type="button" class="text-button danger" data-revoke="${escapeHTML(student.email)}">${word('revoke')}</button>` : ''}
       </div>
     </li>`).join('')
@@ -350,6 +394,7 @@ function adminTemplate() {
         <button type="button" data-tab="students" aria-pressed="${state.tab === 'students'}">${word('students')}</button>
       </nav>
       <p class="notice" id="admin-notice" role="status"></p>
+      <section class="panel device-alerts" id="device-alerts" aria-live="polite" hidden></section>
       ${state.tab === 'lectures' ? adminLectures() : state.tab === 'subjects' ? adminSubjects() : adminStudents()}
       ${dialogTemplate()}
     </div>`
@@ -363,6 +408,7 @@ function render() {
     return
   }
   main.innerHTML = user.role === 'admin' ? adminTemplate() : studentTemplate()
+  if (user.role === 'admin') renderDeviceAlerts()
   if (state.notice) setNotice(document.querySelector('#admin-notice'), t(state.notice), true)
   const dialog = document.querySelector('#player-dialog')
   const video = dialog.querySelector('video')
@@ -395,7 +441,12 @@ async function loadData() {
   const user = state.session?.user
   if (!user) return
   if (user.role === 'admin') {
-    state.subjects = (await request('/api/subjects')).subjects
+    const [subjectData, alertData] = await Promise.all([
+      request('/api/subjects'),
+      request('/api/device-alerts')
+    ])
+    state.subjects = subjectData.subjects
+    state.deviceAlerts = alertData.alerts
     if (state.tab === 'subjects') return
     if (state.tab === 'students') {
       state.students = (await request('/api/students')).students
@@ -628,7 +679,7 @@ function openPlayer(id) {
 }
 
 async function adminAction(button) {
-  const { tab, edit, revoke, remove, subjectAvailability, deleteSubject } = button.dataset
+  const { tab, edit, revoke, remove, subjectAvailability, deleteSubject, resetDevice } = button.dataset
   const notice = document.querySelector('#admin-notice')
   button.disabled = true
   try {
@@ -649,6 +700,12 @@ async function adminAction(button) {
       state.notice = null
     } else if (button.id === 'cancel-edit') {
       state.editing = null
+    } else if (resetDevice) {
+      if (!window.confirm(t('resetDeviceConfirm', { email: resetDevice }))) return
+      await request('/api/students/device-reset', { method: 'POST', data: { email: resetDevice } })
+      await loadData()
+      state.editing = null
+      state.notice = 'deviceReset'
     } else if (revoke) {
       if (!window.confirm(t('revokeConfirm', { email: revoke }))) return
       await request('/api/students', { method: 'PATCH', data: { email: revoke, active: false } })
@@ -726,7 +783,7 @@ main.addEventListener('click', event => {
     document.querySelector('#player-dialog').close()
   } else if (button.dataset.play) {
     openPlayer(button.dataset.play)
-  } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-revoke], [data-remove], [data-subject-availability], [data-delete-subject], #cancel-edit')) {
+  } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-revoke], [data-remove], [data-subject-availability], [data-delete-subject], [data-reset-device], #cancel-edit')) {
     adminAction(button)
   }
 })
@@ -745,8 +802,15 @@ signOut.addEventListener('click', async () => {
 
 setInterval(async () => {
   const session = state.session
-  if (session?.user?.role !== 'student') return
+  if (!session?.user) return
   try {
+    if (session.user.role === 'admin') {
+      const { alerts } = await request('/api/device-alerts')
+      if (state.session !== session || JSON.stringify(alerts) === JSON.stringify(state.deviceAlerts)) return
+      state.deviceAlerts = alerts
+      renderDeviceAlerts()
+      return
+    }
     const current = await request('/api/session')
     if (state.session !== session) return
     if (current.csrfToken === session.csrfToken) {

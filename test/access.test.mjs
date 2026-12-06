@@ -28,7 +28,6 @@ test('student lectures and video ranges require a subscription to their subject'
       DATA_DIR: mediaDirectory,
       PUBLIC_ORIGIN: '',
       COOKIE_SECURE: '0',
-      BIND_STUDENT_SESSIONS_TO_IP: '1',
       TRUSTED_PROXY_IPS: '127.0.0.1',
       ADMIN_EMAIL: adminEmail,
       ADMIN_PASSWORD: 'test-instructor-password',
@@ -71,7 +70,7 @@ test('student lectures and video ranges require a subscription to their subject'
     assert.equal(response.status, 200);
     const { user, csrfToken } = await response.json();
     assert.equal(user.role, role);
-    return { Cookie: response.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': csrfToken };
+    return { Cookie: response.headers.getSetCookie().map(cookie => cookie.split(';')[0]).join('; '), 'X-CSRF-Token': csrfToken };
   };
 
   const instructor = await login(adminEmail, 'admin');
@@ -169,32 +168,50 @@ test('student lectures and video ranges require a subscription to their subject'
   assert.ok(logout.ok);
   assert.equal((await get(media, { headers: student })).status, 401);
 
-  const firstSession = await login(studentEmail, 'student');
-  const attemptStudentLogin = (password, auth = {}) => get('/api/login', {
+  const attemptStudentLogin = (password, headers = {}) => get('/api/login', {
     method: 'POST',
-    headers: { ...json, ...auth },
+    headers: { ...json, ...headers },
     body: JSON.stringify({ email: studentEmail, password, role: 'student' }),
   });
+  const registeredCookie = student.Cookie.split('; ').find(cookie => cookie.startsWith('lec_device='));
+  assert.ok(registeredCookie);
+  const changedIp = { Cookie: registeredCookie, 'X-Real-IP': '192.0.2.11' };
+  const knownLogin = await attemptStudentLogin('test-student-password', changedIp);
+  assert.equal(knownLogin.status, 200);
+  const knownSession = knownLogin.headers.getSetCookie().map(cookie => cookie.split(';')[0]).join('; ');
+  assert.ok(knownSession.includes(registeredCookie));
+  const playbackAfterNetworkChange = await get(media, { headers: { Cookie: knownSession, 'X-Real-IP': '192.0.2.12', Range: 'bytes=4-7' } });
+  assert.equal(playbackAfterNetworkChange.status, 206);
+  await playbackAfterNetworkChange.arrayBuffer();
+
+  const sessionCookieOnly = knownSession.split('; ')[0];
+  assert.equal((await get(media, { headers: { Cookie: sessionCookieOnly } })).status, 401);
   assert.equal((await attemptStudentLogin('wrong-password')).status, 401);
-  assert.equal((await attemptStudentLogin('test-student-password', firstSession)).status, 200);
-  const conflict = await attemptStudentLogin('test-student-password');
-  assert.equal(conflict.status, 409);
-  assert.equal((await conflict.json()).code, 'SESSION_CONFLICT');
-  assert.match(conflict.headers.get('set-cookie'), /Max-Age=0/);
-  assert.equal((await get(media, { headers: firstSession })).status, 401);
 
-  const ipBoundSession = await login(studentEmail, 'student');
-  const changedIp = { ...ipBoundSession, 'X-Real-IP': '192.0.2.11' };
-  assert.equal((await get(media, { headers: changedIp })).status, 401);
-  assert.equal((await get(media, { headers: ipBoundSession })).status, 401);
+  const alerts = async () => (await (await get('/api/device-alerts', { headers: instructor })).json()).alerts;
+  for (let attempts = 1; attempts <= 4; attempts++) {
+    const blocked = await attemptStudentLogin('test-student-password');
+    assert.equal(blocked.status, 403);
+    const result = await blocked.json();
+    assert.equal(result.code, 'DEVICE_MISMATCH');
+    assert.equal(result.attempts, attempts);
+    assert.equal(result.instructorNotified, attempts === 4);
+    assert.equal((await alerts()).length, attempts === 4 ? 1 : 0);
+    assert.equal((await get(media, { method: 'HEAD', headers: { Cookie: knownSession } })).status, 200);
+  }
+  const [alert] = await alerts();
+  assert.equal(alert.email, studentEmail);
+  assert.equal(alert.attempts, 4);
+  assert.ok(alert.lastAttempt);
 
-  const replacementSession = await login(studentEmail, 'student');
-  const ipConflict = await attemptStudentLogin('test-student-password', {
-    ...replacementSession, 'X-Real-IP': '192.0.2.11',
+  const reset = await get('/api/students/device-reset', {
+    method: 'POST', headers: { ...instructor, ...json }, body: JSON.stringify({ email: studentEmail }),
   });
-  assert.equal(ipConflict.status, 409);
-  assert.equal((await get(media, { headers: replacementSession })).status, 401);
+  assert.equal(reset.status, 204);
+  assert.deepEqual(await alerts(), []);
+  assert.equal((await get(media, { headers: { Cookie: knownSession } })).status, 401);
   const recoveredSession = await login(studentEmail, 'student');
+  assert.ok(!recoveredSession.Cookie.includes(registeredCookie));
   assert.equal((await get(media, { headers: recoveredSession, method: 'HEAD' })).status, 200);
   const revoke = await get('/api/students', {
     method: 'PATCH',

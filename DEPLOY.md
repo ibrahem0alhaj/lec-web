@@ -5,7 +5,7 @@ Use one Linux VPS with Docker and Docker Compose. The application, SQLite databa
 ## Connect the domain and server
 
 1. Provision a VPS with a public IP address and an SSH account. Allow inbound TCP ports 80 and 443 for the website.
-2. Register your domain and create an `A` record pointing to the server's IPv4 address. Add an `AAAA` record only if you configure the server for IPv6. Use DNS-only mode if your DNS provider offers an HTTP proxy, so the server can see each student's connection IP.
+2. Register your domain and create an `A` record pointing to the server's IPv4 address. Add an `AAAA` record only if you configure the server for IPv6. Use DNS-only mode if your DNS provider offers an HTTP proxy, so Caddy can see the client IP for sign-in rate limits.
 3. On the server, clone the repository and enter its directory. For a private GitHub repository, use a read-only deploy key or another authorized Git credential stored on the server.
 
 ## Start the app

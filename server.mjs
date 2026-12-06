@@ -19,7 +19,8 @@ const publicRoot = realpathSync(publicDir);
 const origin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN).origin : null;
 const secureCookie = process.env.COOKIE_SECURE === '1' || origin?.startsWith('https://');
 const trustedProxyIps = new Set((process.env.TRUSTED_PROXY_IPS || '').split(',').map(ip => ip.trim()).filter(Boolean));
-const bindStudentSessionsToIp = process.env.BIND_STUDENT_SESSIONS_TO_IP !== '0';
+const deviceAlertThreshold = 4;
+const deviceCookieSeconds = 400 * 24 * 60 * 60;
 const sessionLifetimeSeconds = 12 * 60 * 60;
 const maxVideoBytes = 600 * 1024 * 1024;
 const deriveKey = promisify(scrypt);
@@ -56,6 +57,14 @@ db.exec(`
     email TEXT NOT NULL UNIQUE REFERENCES users(email) ON DELETE CASCADE,
     csrf_token TEXT NOT NULL,
     expires_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS student_devices (
+    email TEXT PRIMARY KEY REFERENCES users(email) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL,
+    linked_at TEXT NOT NULL,
+    blocked_attempts INTEGER NOT NULL DEFAULT 0,
+    last_blocked_at TEXT
   );
 
   CREATE TABLE IF NOT EXISTS lectures (
@@ -196,25 +205,37 @@ if (process.argv.includes('--initialize')) {
 }
 const dummyPassword = await hashPassword(randomBytes(32).toString('hex'));
 
-if (!db.prepare('PRAGMA table_info(sessions)').all().some(column => column.name === 'client_ip')) {
-  db.exec("ALTER TABLE sessions ADD COLUMN client_ip TEXT");
-}
+const studentDevices = {
+  find: db.prepare('SELECT * FROM student_devices WHERE email = ?'),
+  register: db.prepare(`
+    INSERT INTO student_devices (email, token_hash, linked_at)
+    VALUES (?, ?, ?) ON CONFLICT(email) DO NOTHING
+  `),
+  recordBlocked: db.prepare(`
+    UPDATE student_devices
+    SET blocked_attempts = blocked_attempts + 1, last_blocked_at = ?
+    WHERE email = ? RETURNING *
+  `),
+  alerts: db.prepare(`
+    SELECT email, blocked_attempts, last_blocked_at
+    FROM student_devices WHERE blocked_attempts >= ? ORDER BY last_blocked_at DESC
+  `),
+  reset: db.prepare('DELETE FROM student_devices WHERE email = ?'),
+};
 
 const sessions = {
   find: db.prepare(`
-    SELECT s.token_hash, s.csrf_token, s.client_ip, s.expires_at AS session_expires_at, u.*
+    SELECT s.token_hash, s.csrf_token, s.expires_at AS session_expires_at, u.*
     FROM sessions s JOIN users u ON u.email = s.email
     WHERE s.token_hash = ? AND s.expires_at > ?
   `),
-  forEmail: db.prepare('SELECT token_hash, client_ip FROM sessions WHERE email = ? AND expires_at > ?'),
   create: db.prepare(`
-    INSERT INTO sessions (token_hash, email, csrf_token, expires_at, client_ip)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO sessions (token_hash, email, csrf_token, expires_at)
+    VALUES (?, ?, ?, ?)
     ON CONFLICT(email) DO UPDATE SET
       token_hash = excluded.token_hash,
       csrf_token = excluded.csrf_token,
-      expires_at = excluded.expires_at,
-      client_ip = excluded.client_ip
+      expires_at = excluded.expires_at
   `),
   delete: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
   deleteForEmail: db.prepare('DELETE FROM sessions WHERE email = ?'),
@@ -241,18 +262,23 @@ function clientIp(req) {
   return typeof forwarded === 'string' && isIP(forwarded) ? normalizeIp(forwarded) : '';
 }
 
-function requestSessionHash(req) {
-  const token = req.headers.cookie?.match(/(?:^|;\s*)lec_session=([a-f0-9]{64})(?:;|$)/)?.[1];
-  return token ? sessionHash(token) : undefined;
+function readTokenCookie(req, name) {
+  const cookie = req.headers.cookie?.split(';').find(part => part.trimStart().startsWith(name + '='));
+  const token = cookie?.trim().slice(name.length + 1);
+  return /^[a-f0-9]{64}$/.test(token ?? '') ? token : null;
+}
+
+function requestDeviceHash(req, email) {
+  const token = readTokenCookie(req, 'lec_device');
+  return token ? sessionHash(email + ':' + token) : null;
 }
 
 function getSession(req) {
-  const hash = requestSessionHash(req);
-  const session = hash && sessions.find.get(hash, Date.now());
-  if (session?.role === 'student' && bindStudentSessionsToIp &&
-      (!session.client_ip || session.client_ip !== clientIp(req))) {
-    revokeSessions(session.email);
-    return undefined;
+  const token = readTokenCookie(req, 'lec_session');
+  const session = token && sessions.find.get(sessionHash(token), Date.now());
+  if (session?.role === 'student') {
+    const registered = studentDevices.find.get(session.email);
+    if (!registered || registered.token_hash !== requestDeviceHash(req, session.email)) return undefined;
   }
   return session;
 }
@@ -299,8 +325,8 @@ function requireCsrf(req, session) {
   }
 }
 
-function sessionCookie(token, seconds) {
-  const cookie = 'lec_session=' + token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' + seconds;
+function privateCookie(name, token, seconds) {
+  const cookie = name + '=' + token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' + seconds;
   return secureCookie ? cookie + '; Secure' : cookie;
 }
 
@@ -376,7 +402,10 @@ async function signIn(req, res) {
       typeof body.password !== 'string' || body.password.length > 256) {
     badInput('أدخل البريد الإلكتروني وكلمة المرور ونوع الحساب.');
   }
-  limitLogin('email:' + email, 8, 5 * 60_000);
+  const registered = body.role === 'student' && studentDevices.find.get(email);
+  const knownBrowser = registered && registered.token_hash === requestDeviceHash(req, email);
+  const accountLimitKey = 'email:' + email + (knownBrowser ? ':registered' : '');
+  limitLogin(accountLimitKey, 8, 5 * 60_000);
   const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
   const passwordOk = await verifyPassword(body.password, user?.password ?? dummyPassword);
   if (!user || !passwordOk || user.role !== body.role) {
@@ -389,36 +418,55 @@ async function signIn(req, res) {
     throw new HttpError(401, 'INVALID_LOGIN', 'البريد الإلكتروني أو كلمة المرور غير صحيحة.');
   }
   requireUser(current);
-  const active = current.role === 'student' && sessions.forEmail.get(email, Date.now());
-  if (active && (active.token_hash !== requestSessionHash(req) ||
-      (bindStudentSessionsToIp && active.client_ip && active.client_ip !== ip))) {
-    revokeSessions(email);
-    res.setHeader('Set-Cookie', sessionCookie('', 0));
-    throw new HttpError(409, 'SESSION_CONFLICT', 'تم تسجيل الخروج من الجهازين. سجّل الدخول مجددًا من جهاز واحد.');
-  }
-  if (active && (!bindStudentSessionsToIp || active.client_ip)) {
-    const session = sessions.find.get(active.token_hash, Date.now());
-    if (session) return json(res, 200, { user: publicUser(current), csrfToken: session.csrf_token });
-  }
-  if (current.role === 'student' && bindStudentSessionsToIp && !ip) {
-    throw new HttpError(503, 'CLIENT_IP_UNAVAILABLE', 'تعذّر التحقق من عنوان الاتصال. حاول مجددًا لاحقًا.');
+  const cookies = [];
+  if (current.role === 'student') {
+    const deviceToken = readTokenCookie(req, 'lec_device') ?? randomBytes(32).toString('hex');
+    const deviceHash = sessionHash(email + ':' + deviceToken);
+    const timestamp = new Date().toISOString();
+    studentDevices.register.run(email, deviceHash, timestamp);
+    const device = studentDevices.find.get(email);
+    if (device.token_hash !== deviceHash) {
+      const blocked = studentDevices.recordBlocked.get(timestamp, email);
+      json(res, 403, {
+        code: 'DEVICE_MISMATCH',
+        error: 'هذا الحساب مرتبط بمتصفح آخر.',
+        attempts: blocked.blocked_attempts,
+        instructorNotified: blocked.blocked_attempts >= deviceAlertThreshold,
+      });
+      return;
+    }
+    cookies.push(privateCookie('lec_device', deviceToken, deviceCookieSeconds));
+
+    const existingSession = getSession(req);
+    if (existingSession?.email === email) {
+      loginAttempts.delete(accountLimitKey);
+      res.setHeader('Set-Cookie', cookies);
+      json(res, 200, { user: publicUser(current), csrfToken: existingSession.csrf_token });
+      return;
+    }
   }
   const token = randomBytes(32).toString('hex');
   const csrfToken = randomBytes(32).toString('hex');
-  sessions.create.run(sessionHash(token), email, csrfToken, Date.now() + sessionLifetimeSeconds * 1000,
-    bindStudentSessionsToIp ? ip : null);
+  sessions.create.run(sessionHash(token), email, csrfToken, Date.now() + sessionLifetimeSeconds * 1000);
   stopStreams(stream => stream.email === email);
-  loginAttempts.delete('email:' + email);
-  res.setHeader('Set-Cookie', sessionCookie(token, sessionLifetimeSeconds));
+  loginAttempts.delete(accountLimitKey);
+  cookies.unshift(privateCookie('lec_session', token, sessionLifetimeSeconds));
+  res.setHeader('Set-Cookie', cookies);
   json(res, 200, { user: publicUser(current), csrfToken });
 }
 
 function publicStudent(row) {
+  const device = studentDevices.find.get(row.email);
   return {
     email: row.email,
     subjects: subjects.forStudent.all(row.email, 1).map(publicSubject),
     active: hasAccess(row),
     createdAt: row.created_at,
+    device: device ? {
+      linkedAt: device.linked_at,
+      blockedAttempts: device.blocked_attempts,
+      lastBlockedAt: device.last_blocked_at,
+    } : null,
   };
 }
 
@@ -793,7 +841,7 @@ async function route(req, res) {
       sessions.delete.run(session.token_hash);
       stopStreams(stream => stream.tokenHash === session.token_hash);
     }
-    res.setHeader('Set-Cookie', sessionCookie('', 0));
+    res.setHeader('Set-Cookie', privateCookie('lec_session', '', 0));
     res.writeHead(204).end();
     return;
   }
@@ -813,6 +861,29 @@ async function route(req, res) {
     if (!Number.isSafeInteger(id) || id < 1) badInput('معرّف المادة غير صالح.');
     if (method === 'DELETE') return deleteSubject(res, id);
     return setSubjectAvailability(req, res, id);
+  }
+  if (method === 'GET' && pathname === '/api/device-alerts') {
+    requireUser(session, 'admin');
+    const alerts = studentDevices.alerts.all(deviceAlertThreshold).map(row => ({
+      email: row.email, attempts: row.blocked_attempts, lastAttempt: row.last_blocked_at,
+    }));
+    return json(res, 200, { alerts });
+  }
+  if (method === 'POST' && pathname === '/api/students/device-reset') {
+    requireUser(session, 'admin');
+    requireCsrf(req, session);
+    const { email: address } = await readJson(req);
+    requireUser(getSession(req), 'admin');
+    const email = emailAddress(address);
+    if (!db.prepare("SELECT 1 FROM users WHERE email = ? AND role = 'student'").get(email)) {
+      throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على حساب الطالب.');
+    }
+    studentDevices.reset.run(email);
+    revokeSessions(email);
+    loginAttempts.delete('email:' + email);
+    loginAttempts.delete('email:' + email + ':registered');
+    res.writeHead(204).end();
+    return;
   }
   if (pathname === '/api/students') {
     requireUser(session, 'admin');
