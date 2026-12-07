@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -235,6 +236,43 @@ test('site routes, account controls and video access enforce their contracts', a
   assert.equal((await get(unassignedMedia, { headers: student })).status, 200);
   assert.equal((await get('/api/students', grant([mathematics.id]))).status, 200);
   assert.equal((await get(unassignedMedia, { headers: student })).status, 404);
+
+  await t.test('handouts follow current subject access and can be managed independently', async () => {
+    const base = '/api/lectures/' + unassigned.id + '/handouts/';
+    const id = randomUUID();
+    const url = base + id;
+    const name = 'ملخص الدرس.txt';
+    const upload = (url, headers, name, body) => get(url + '?' + new URLSearchParams({ name }), {
+      method: 'PUT', headers, body,
+    });
+    assert.deepEqual(lectures[0].handouts, []);
+    assert.equal((await upload(url, { Cookie: instructor.Cookie }, name, 'notes')).status, 403);
+    assert.equal((await upload(url, instructor, 'notes.html', 'notes')).status, 400);
+    assert.equal((await upload(url, instructor, name, '')).status, 400);
+    assert.equal((await upload(url, instructor, name, 'notes')).status, 201);
+    assert.equal((await upload(url, instructor, name, 'notes')).status, 200);
+    const second = base + randomUUID();
+    assert.equal((await upload(second, instructor, 'slides.pptx', 'slides')).status, 201);
+    assert.equal((await get(url)).status, 401);
+    assert.equal((await get(url, { headers: student })).status, 404);
+    assert.equal((await get('/api/students', grant([mathematics.id, physics.id]))).status, 200);
+    const catalog = await (await get('/api/lectures', { headers: student })).json();
+    assert.deepEqual(catalog.lectures.find(l => l.id === unassigned.id).handouts.map(h => h.name), [name, 'slides.pptx']);
+    const download = await get(url, { headers: { ...student, 'Sec-Fetch-Dest': 'document' } });
+    assert.equal(download.status, 200);
+    assert.match(download.headers.get('cache-control'), /no-store/);
+    assert.ok(download.headers.get('content-disposition').includes(encodeURIComponent(name)));
+    assert.equal(await download.text(), 'notes');
+    assert.equal((await get(url, { method: 'DELETE', headers: student })).status, 403);
+    assert.equal((await get(second, { method: 'DELETE', headers: instructor })).status, 204);
+    assert.equal((await get(second, { headers: student })).status, 404);
+    assert.equal((await setAvailability(physics.id, false)).status, 200);
+    assert.equal((await get(url, { method: 'HEAD', headers: student })).status, 404);
+    assert.equal((await setAvailability(physics.id, true)).status, 200);
+    assert.equal((await get('/api/students', grant([mathematics.id]))).status, 200);
+    assert.equal((await get(url, { headers: student })).status, 404);
+    assert.equal((await get(unassignedMedia, { headers: instructor })).status, 200);
+  });
 
   const emptySubject = await createSubject('كيمياء');
   const deleteSubject = (subjectId, headers) => get('/api/subjects/' + subjectId, {

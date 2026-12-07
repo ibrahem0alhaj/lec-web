@@ -222,6 +222,40 @@ function authTemplate() {
     </div>`
 }
 
+const pendingHandouts = new Map()
+const handoutUrl = (lectureId, id) => '/api/lectures/' + lectureId + '/handouts/' + id
+
+function handoutPicker(required = false) {
+  return `<label class="field">مرفقات المحاضرة${required ? '' : ' (اختياري)'}
+    <input type="file" name="handouts" multiple accept=".pdf,.doc,.docx,.ppt,.pptx,.txt" ${required ? 'required' : ''}>
+    <small>يمكن اختيار عدة ملفات PDF أو Word أو PowerPoint أو TXT، بحد أقصى ٦٤ ميبيبايت لكل ملف.</small>
+  </label>`
+}
+
+function handoutLinks(lecture, manage = false) {
+  if (!lecture.handouts.length) return ''
+  return `<div class="handout-list">${manage ? '' : '<strong>مرفقات المحاضرة</strong>'}
+    ${lecture.handouts.map(item => `<div class="handout-row">
+      <a download href="${handoutUrl(lecture.id, item.id)}">تنزيل <bdi>${escapeHTML(item.name)}</bdi></a>
+      ${manage ? `<button class="text-button danger" type="button" data-delete-handout="${item.id}" aria-label="حذف ${escapeHTML(item.name)}">حذف</button>` : ''}
+    </div>`).join('')}
+  </div>`
+}
+
+function handoutManager(lecture) {
+  const queue = pendingHandouts.get(lecture.id) || []
+  return `<details class="handout-manager" data-manager="${lecture.id}" ${queue.length ? 'open' : ''}>
+    <summary>إدارة المرفقات (${arabicNumber.format(lecture.handouts.length)})</summary>
+    <div>${handoutLinks(lecture, true)}</div>
+    <form data-add-handouts="${lecture.id}">${handoutPicker(true)}
+      <button class="secondary" type="submit">رفع المرفقات</button></form>
+    <div class="handout-queue" aria-live="polite">${queue.map(job => `<div class="handout-row" data-job="${job.id}">
+      <bdi>${escapeHTML(job.name)}</bdi><span>${escapeHTML(job.status)}</span>
+      ${job.file && job.failed ? `<button type="button" class="secondary" data-retry-handout="${job.id}">إعادة المحاولة</button>` : ''}
+    </div>`).join('')}</div>
+  </details>`
+}
+
 function lectureCards(lectures) {
   if (!lectures.length) return `<p class="empty subject-empty">${word('subjectEmpty')}</p>`
   return `<ul class="card-grid">${lectures.map(lecture => `
@@ -234,6 +268,7 @@ function lectureCards(lectures) {
         </span>
         <span class="play-icon" aria-hidden="true"></span>
       </button>
+      ${handoutLinks(lecture)}
     </li>
   `).join('')}</ul>`
 }
@@ -306,6 +341,7 @@ function adminLectures() {
         <button type="button" class="text-button" data-play="${escapeHTML(lecture.id)}" aria-label="${actionLabel('preview', lecture.title)}">${word('preview')}</button>
         <button type="button" class="text-button danger" data-remove="${escapeHTML(lecture.id)}" aria-label="${actionLabel('remove', lecture.title)}">${word('remove')}</button>
       </div>
+      ${handoutManager(lecture)}
     </li>`).join('')
   return `
     <div class="admin-grid">
@@ -323,6 +359,7 @@ function adminLectures() {
             </span>
             <small id="video-file-hint">${word('supportedFiles')}</small>
           </label>
+          ${handoutPicker()}
           <button type="submit" class="primary">${word('upload')}</button>
           <progress id="upload-progress" max="100" aria-label="${word('uploading')}" hidden></progress>
           <p id="upload-notice" class="notice" role="status"></p>
@@ -545,6 +582,7 @@ function dialogTemplate() {
           <video controls playsinline controlslist="nodownload noremoteplayback nofullscreen" disablepictureinpicture disableremoteplayback preload="metadata">${word('videoFallback')}</video>
           ${state.session.user.role === 'student' ? `<span class="watermark" dir="ltr" aria-hidden="true">${escapeHTML(state.session.user.username)}</span>` : ''}
         </div>
+        <div id="player-handouts"></div>
         <p class="notice" id="player-notice" role="status"></p>
       </div>
     </dialog>`
@@ -777,6 +815,7 @@ function returnToLogin(message) {
   state.notice = null
   state.overview = null
   state.instructors = []
+  pendingHandouts.clear()
   state.lectures = []
   state.subjects = []
   state.students = []
@@ -819,10 +858,10 @@ async function login(form) {
   }
 }
 
-function postVideo(file, mimeType, metadata, progress) {
+function uploadFile(method, url, file, mimeType, progress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', '/api/lectures?' + metadata.toString())
+    xhr.open(method, url)
     xhr.responseType = 'json'
     xhr.setRequestHeader('Content-Type', mimeType)
     xhr.setRequestHeader('X-CSRF-Token', state.session.csrfToken)
@@ -830,7 +869,7 @@ function postVideo(file, mimeType, metadata, progress) {
       if (event.lengthComputable) progress.value = (event.loaded * 100) / event.total
     })
     xhr.addEventListener('load', () => {
-      if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.lecture) resolve(xhr.response.lecture)
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response) resolve(xhr.response)
       else reject(Object.assign(new Error(xhr.response?.error), { status: xhr.status, code: xhr.response?.code }))
     })
     xhr.addEventListener('error', () => reject(new Error('Upload connection failed')))
@@ -860,6 +899,8 @@ async function upload(form) {
     form.elements.namedItem('video').focus()
     return
   }
+  const handouts = [...form.elements.handouts.files]
+  data.delete('handouts')
   data.delete('video')
   const metadata = new URLSearchParams()
   for (const [key, value] of data.entries()) {
@@ -876,16 +917,83 @@ async function upload(form) {
   setNotice(notice, '')
   setBusy(form, true, 'uploading')
   try {
-    const lecture = await postVideo(file, mimeType, metadata, progress)
+    const { lecture } = await uploadFile('POST', '/api/lectures?' + metadata, file, mimeType, progress)
     state.lectures.unshift(lecture)
     state.notice = 'uploadSuccess'
     render()
-    document.querySelector('#upload-form input[name="title"]')?.focus()
+    if (handouts.length) {
+      main.querySelector(`[data-manager="${lecture.id}"]`).scrollIntoView({ block: 'start' })
+      await addHandouts(lecture.id, handouts)
+    } else document.querySelector('#upload-form input[name="title"]')?.focus()
   } catch (error) {
     if (!sessionExpired(error)) setNotice(notice, errorText(error))
   } finally {
     progress.hidden = true
     setBusy(form, false, 'upload')
+  }
+}
+
+function updateManager(lecture) {
+  const manager = main.querySelector(`[data-manager="${lecture.id}"]`)
+  manager.outerHTML = handoutManager(lecture)
+  main.querySelector(`[data-manager="${lecture.id}"]`).open = true
+}
+
+async function sendHandout(lecture, job) {
+  job.failed = false
+  job.status = 'جارٍ الرفع…'
+  updateManager(lecture)
+  const row = main.querySelector(`[data-job="${job.id}"]`)
+  const progress = document.createElement('progress')
+  progress.max = 100
+  progress.setAttribute('aria-label', 'رفع ' + job.name)
+  row.append(progress)
+  try {
+    const url = handoutUrl(lecture.id, job.id) + '?' + new URLSearchParams({ name: job.name })
+    const { handout } = await uploadFile('PUT', url, job.file, 'application/octet-stream', progress)
+    if (!lecture.handouts.some(item => item.id === handout.id)) lecture.handouts.push(handout)
+    job.file = null
+    job.status = 'تم الرفع'
+  } catch (error) {
+    if (sessionExpired(error)) return
+    job.failed = true
+    job.status = 'تعذّر الرفع. ' + (error.status === 413 ? 'الحد الأقصى ٦٤ ميبيبايت.' : errorText(error))
+  }
+  updateManager(lecture)
+}
+
+async function addHandouts(lectureId, files) {
+  const lecture = state.lectures.find(item => item.id === lectureId)
+  const jobs = files.map(file => ({
+    id: Array.from(crypto.getRandomValues(new Uint8Array(18)), byte => byte.toString(16).padStart(2, '0')).join(''),
+    name: file.name, file, status: 'في الانتظار'
+  }))
+  const previous = pendingHandouts.get(lectureId) || []
+  pendingHandouts.set(lectureId, [...previous.filter(job => job.failed), ...jobs])
+  for (const job of jobs) {
+    if (!state.session) break
+    await sendHandout(lecture, job)
+  }
+}
+
+async function manageHandout(button) {
+  const lectureId = button.closest('[data-manager]').dataset.manager
+  const lecture = state.lectures.find(item => item.id === lectureId)
+  const queue = pendingHandouts.get(lectureId) || []
+  if (button.dataset.retryHandout) {
+    await sendHandout(lecture, queue.find(job => job.id === button.dataset.retryHandout))
+    return
+  }
+  const id = button.dataset.deleteHandout
+  const item = lecture.handouts.find(handout => handout.id === id)
+  if (!window.confirm('حذف المرفق «' + item.name + '»؟')) return
+  try {
+    await request(handoutUrl(lectureId, id), { method: 'DELETE' })
+    lecture.handouts = lecture.handouts.filter(handout => handout.id !== id)
+    pendingHandouts.set(lectureId, queue.filter(job => job.id !== id))
+    updateManager(lecture)
+  } catch (error) {
+    if (!sessionExpired(error)) setNotice(document.querySelector('#admin-notice'), errorText(error))
   }
 }
 
@@ -1049,6 +1157,7 @@ function openPlayer(id) {
   const video = dialog.querySelector('video')
   dialog.dataset.lectureId = id
   dialog.querySelector('#player-title').textContent = lecture.title
+  dialog.querySelector('#player-handouts').innerHTML = handoutLinks(lecture)
   setNotice(dialog.querySelector('#player-notice'), '')
   dialog.showModal()
   video.src = '/api/lectures/' + encodeURIComponent(lecture.id) + '/video'
@@ -1184,6 +1293,7 @@ async function adminAction(button) {
       if (!lecture || !window.confirm(t('removeConfirm', { title: lecture.title }))) return
       await request('/api/lectures/' + encodeURIComponent(remove), { method: 'DELETE' })
       state.lectures = state.lectures.filter(item => item.id !== lecture.id)
+      pendingHandouts.delete(remove)
       state.notice = 'removed'
     }
     render()
@@ -1250,7 +1360,7 @@ main.addEventListener('change', event => {
     document.querySelector('#student-results').innerHTML = studentResults(students)
     document.querySelector('#student-filter-status').textContent = t('matchingStudents', { count: arabicNumber.format(students.length) })
   }
-  if (input.type === 'file') {
+  if (input.name === 'video' && input.type === 'file') {
     input.previousElementSibling.textContent = input.files[0]?.name ?? t('selectVideo')
   }
 })
@@ -1260,6 +1370,10 @@ main.addEventListener('submit', event => {
   event.preventDefault()
   if (form.id === 'login-form' && !form.querySelector('[type="submit"]').disabled) {
     login(form)
+    return
+  }
+  if (form.dataset.addHandouts && state.session?.user?.role === 'admin') {
+    runAdminAction(() => addHandouts(form.dataset.addHandouts, [...form.elements.handouts.files]), form)
     return
   }
   const action = form.dataset.moveLecture ? moveLecture : adminForms[form.id]
@@ -1283,6 +1397,8 @@ main.addEventListener('click', event => {
     toggleFullscreen(document.querySelector('#player-dialog'))
   } else if (button.id === 'close-player') {
     document.querySelector('#player-dialog').close()
+  } else if (state.session?.user?.role === 'admin' && button.matches('[data-retry-handout], [data-delete-handout]')) {
+    runAdminAction(manageHandout, button)
   } else if (button.dataset.play && !adminPending) {
     openPlayer(button.dataset.play)
   } else if (ownerPath && state.session?.user?.owner &&

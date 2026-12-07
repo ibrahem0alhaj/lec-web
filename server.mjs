@@ -87,6 +87,14 @@ db.exec(`
 `);
 
 db.exec(`
+  CREATE TABLE IF NOT EXISTS handouts (
+    id TEXT PRIMARY KEY,
+    lecture_id TEXT NOT NULL REFERENCES lectures(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    size INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS handouts_by_lecture ON handouts(lecture_id);
+
   CREATE TABLE IF NOT EXISTS subjects (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
@@ -785,9 +793,14 @@ async function revokeStudent(req, res) {
   json(res, 200, { student: publicStudent(student) });
 }
 
+const listHandouts = db.prepare('SELECT id, name, size FROM handouts WHERE lecture_id = ? ORDER BY rowid');
+const findHandout = db.prepare('SELECT id, name, size FROM handouts WHERE lecture_id = ? AND id = ?');
+const handoutPath = id => resolve(mediaDir, 'handout-' + id);
+
 function publicLecture(row) {
   return {
     id: row.id,
+    handouts: listHandouts.all(row.id),
     title: row.title_ar || 'محاضرة بلا عنوان',
     description: row.description_ar,
     subject: row.subject_name ?? row.subject_ar,
@@ -887,6 +900,68 @@ async function uploadLecture(req, res, params, session) {
     if (!finalFileCreated) await removeFile(pending);
     if (finalFileCreated && !lectureSaved) await removeFile(destination);
     uploading.delete(session.email);
+  }
+}
+
+const maxHandoutBytes = 64 * 1024 * 1024;
+
+async function uploadHandout(req, res, lectureId, id, name) {
+  if (!name || name.length > 255 || /[\x00-\x1f\x7f/\\]/u.test(name) ||
+      !/\.(pdf|docx?|pptx?|txt)$/i.test(name)) {
+    badInput('اختر ملف PDF أو Word أو PowerPoint أو ملفًا نصيًا باسم صالح.');
+  }
+  const checkSize = size => {
+    if (size > maxHandoutBytes) throw new HttpError(413, 'HANDOUT_TOO_LARGE', 'الحد الأقصى لكل مرفق ٦٤ ميبيبايت.');
+  };
+  checkSize(Number(req.headers['content-length']));
+  // A retry after a lost response returns the already committed attachment.
+  const existing = findHandout.get(lectureId, id);
+  if (existing) return json(res, 200, { handout: existing });
+  const path = handoutPath(id);
+  let file;
+  try {
+    file = await open(path, 'wx', 0o600);
+  } catch (error) {
+    if (error.code === 'EEXIST') throw new HttpError(409, 'HANDOUT_BUSY', 'الملف قيد الرفع. أعد المحاولة.');
+    throw error;
+  }
+  let saved = false;
+  try {
+    let size = 0;
+    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+      size += chunk.length;
+      checkSize(size);
+      await file.writeFile(chunk);
+    }
+    if (!size) badInput('لا يمكن رفع ملف فارغ.');
+    await file.sync();
+    authorizedLecture(requireUser(getSession(req), 'admin'), lectureId);
+    db.prepare('INSERT INTO handouts (id, lecture_id, name, size) VALUES (?, ?, ?, ?)').run(id, lectureId, name, size);
+    saved = true;
+    json(res, 201, { handout: { id, name, size } });
+  } finally {
+    await file.close();
+    if (!saved) await removeFile(path);
+  }
+}
+
+async function downloadHandout(req, res, lectureId, id) {
+  const handout = findHandout.get(lectureId, id);
+  if (!handout) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المرفق.');
+  const file = await open(handoutPath(id), 'r');
+  try {
+    authorizedLecture(requireUser(getSession(req)), lectureId);
+    if (!findHandout.get(lectureId, id)) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المرفق.');
+    const filename = encodeURIComponent(handout.name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16));
+    res.writeHead(200, {
+      'Content-Disposition': "attachment; filename*=UTF-8''" + filename,
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': handout.size,
+    });
+    if (req.method === 'HEAD') res.end();
+    else await pipeline(file.createReadStream(), res);
+  } finally {
+    await file.close();
   }
 }
 
@@ -1245,6 +1320,21 @@ async function route(req, res) {
       return uploadLecture(req, res, searchParams, session);
     }
   }
+  const handoutMatch = /^\/api\/lectures\/([a-f0-9-]{36})\/handouts\/([a-f0-9-]{36})$/.exec(pathname);
+  if (handoutMatch) {
+    const [, lectureId, id] = handoutMatch;
+    authorizedLecture(requireUser(session), lectureId);
+    if (method === 'GET' || method === 'HEAD') return downloadHandout(req, res, lectureId, id);
+    requireUser(session, 'admin');
+    requireCsrf(req, session);
+    if (method === 'PUT') return uploadHandout(req, res, lectureId, id, searchParams.get('name'));
+    if (method === 'DELETE') {
+      const { changes } = db.prepare('DELETE FROM handouts WHERE lecture_id = ? AND id = ?').run(lectureId, id);
+      if (!changes) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المرفق.');
+      await removeFile(handoutPath(id));
+      return res.writeHead(204).end();
+    }
+  }
   const lectureMatch = /^\/api\/lectures\/([a-f0-9-]{36})(\/video)?$/.exec(pathname);
   if (lectureMatch) {
     const [, id, video] = lectureMatch;
@@ -1280,9 +1370,11 @@ async function route(req, res) {
     if (!video && method === 'DELETE') {
       requireUser(session, 'admin');
       requireCsrf(req, session);
+      const attachments = listHandouts.all(id);
       const { changes } = db.prepare('DELETE FROM lectures WHERE id = ?').run(id);
       if (!changes) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المحاضرة.');
       stopStreams(stream => stream.lectureId === id);
+      await Promise.all(attachments.map(item => removeFile(handoutPath(item.id))));
       await removeFile(resolve(mediaDir, id));
       res.writeHead(204).end();
       return;

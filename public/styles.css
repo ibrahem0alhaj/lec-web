@@ -316,3 +316,14 @@ dialog video { display: block; width: 100%; max-height: 64vh; max-height: 64dvh;
 }
 .player-frame { position: relative; }
 .watermark { position: absolute; inset: 14px 14px auto auto; padding: 2px 6px; border-radius: 3px; background: rgb(39 13 25 / 42%); color: #fff; font: 600 clamp(9px, 1.5vw, 13px)/1.55 var(--sans); overflow-wrap: anywhere; max-width: 85%; pointer-events: none; }
+
+.handout-manager { flex-basis: 100%; min-width: 0; }
+.handout-manager summary { cursor: pointer; color: var(--ink); padding-block: 10px; }
+.handout-manager form { display: grid; gap: 8px; justify-items: start; margin-block: 12px; }
+.handout-manager .field, input[name="handouts"] { width: 100%; min-width: 0; max-width: 100%; }
+.handout-list, .handout-queue { display: grid; gap: 4px; }
+.handout-list { padding: 10px 14px; border-inline-start: 2px solid var(--gold); margin-block: 8px; }
+.handout-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; overflow-wrap: anywhere; }
+.handout-row a { display: inline-block; padding-block: 10px; }
+.handout-row progress { max-width: 100%; }
+#player-handouts { max-height: 24dvh; overflow: auto; }
