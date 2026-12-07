@@ -4,6 +4,8 @@ An Arabic-language website for selling access to recorded university lectures. T
 
 ## Start the site
 
+Install FFmpeg on the host for automatic lecture preview images. The Docker image includes it.
+
 From this directory, run:
 
 ```sh

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -220,6 +220,43 @@ test('site routes, account controls and video access enforce their contracts', a
   assert.equal(playback.headers.get('content-range'), 'bytes 4-7/' + video.length);
   assert.match(playback.headers.get('cache-control'), /no-store/);
   assert.equal(await playback.text(), 'ftyp');
+
+  const poster = media.replace(/video$/, 'poster');
+  assert.equal((await get(poster)).status, 401);
+  assert.equal((await get(unassignedMedia.replace(/video$/, 'poster'), { headers: student })).status, 404);
+  // The minimal MP4 header above has no decodable frame.
+  const fallback = await get(poster, { headers: student, redirect: 'manual' });
+  assert.equal(fallback.status, 302);
+  assert.equal(fallback.headers.get('location'), '/lecture-hall.webp');
+
+  await t.test('poster images use the current lecture permissions even after generation', async t => {
+    const clip = spawnSync('ffmpeg', [
+      '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=green:s=96x54:d=1',
+      '-frames:v', '2', '-c:v', 'libvpx', '-f', 'webm', 'pipe:1',
+    ]);
+    if (clip.error?.code === 'ENOENT') return t.skip('FFmpeg is required for frame extraction');
+    assert.equal(clip.status, 0, clip.stderr.toString());
+    const uploaded = await get('/api/lectures?' + new URLSearchParams({ title: 'اختبار المعاينة', subjectId: mathematics.id }), {
+      method: 'POST', headers: { ...instructor, 'Content-Type': 'video/webm' }, body: clip.stdout,
+    });
+    assert.equal(uploaded.status, 201);
+    const path = '/api/lectures/' + (await uploaded.json()).lecture.id;
+    const preview = await get(path + '/poster', { headers: student });
+    assert.equal(preview.headers.get('content-type'), 'image/jpeg');
+    assert.match(preview.headers.get('cache-control'), /no-store/);
+    const image = Buffer.from(await preview.arrayBuffer());
+    assert.equal(image.readUInt16BE(0), 0xffd8);
+    const cached = await get(path + '/poster', { headers: student, method: 'HEAD' });
+    assert.equal(Number(cached.headers.get('content-length')), image.length);
+    const move = await get(path, {
+      method: 'PATCH', headers: { ...instructor, ...json }, body: JSON.stringify({ subjectId: physics.id }),
+    });
+    assert.equal(move.status, 200);
+    assert.equal((await get(path + '/poster', { headers: student })).status, 404);
+    assert.equal((await get(path + '/poster')).status, 401);
+    assert.equal((await get(path, { method: 'DELETE', headers: instructor })).status, 204);
+    assert.equal((await get(path + '/poster', { headers: instructor })).status, 404);
+  });
 
   const setAvailability = (id, active) => get('/api/subjects/' + id, {
     method: 'PATCH', headers: { ...instructor, ...json }, body: JSON.stringify({ active }),

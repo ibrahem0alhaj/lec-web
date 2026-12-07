@@ -273,15 +273,14 @@ function lectureCards(lectures) {
   if (!lectures.length) return `<p class="empty subject-empty">${word('subjectEmpty')}</p>`
   return `<ul class="lecture-list">${lectures.map(lecture => `
     <li class="lecture-card">
-      <div class="lecture-heading">
-        <div class="lecture-body">
-          <h3 dir="auto">${escapeHTML(lecture.title)}</h3>
-          ${lecture.description ? `<p dir="auto">${escapeHTML(lecture.description)}</p>` : ''}
-          ${lecture.durationMinutes ? `<small>${word('length', { count: arabicNumber.format(lecture.durationMinutes) })}</small>` : ''}
-        </div>
-        <button class="watch-lecture" type="button" data-play="${escapeHTML(lecture.id)}" aria-label="${word('play', { title: lecture.title })}">
-          <span aria-hidden="true"></span>مشاهدة
-        </button>
+      <button class="lecture-preview" type="button" data-play="${escapeHTML(lecture.id)}" aria-label="${word('play', { title: lecture.title })}">
+        <img loading="lazy" decoding="async" alt="" src="/api/lectures/${escapeHTML(lecture.id)}/poster">
+        <span class="preview-action"><i aria-hidden="true"></i>مشاهدة</span>
+        ${lecture.durationMinutes ? `<span class="preview-duration">${word('length', { count: arabicNumber.format(lecture.durationMinutes) })}</span>` : ''}
+      </button>
+      <div class="lecture-body">
+        <h3 dir="auto">${escapeHTML(lecture.title)}</h3>
+        ${lecture.description ? `<p dir="auto">${escapeHTML(lecture.description)}</p>` : ''}
       </div>
       ${lectureFiles(lecture)}
     </li>

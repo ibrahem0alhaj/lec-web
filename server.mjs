@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { createReadStream, mkdirSync, realpathSync } from 'node:fs';
 import { open, realpath, rename, stat, statfs, unlink } from 'node:fs/promises';
@@ -987,6 +988,53 @@ function authorizedLecture(session, id) {
   return row;
 }
 
+// Posters inherit the lecture's lifetime and are never served as public assets.
+db.exec(`CREATE TABLE IF NOT EXISTS lecture_posters (
+  lecture_id TEXT PRIMARY KEY REFERENCES lectures(id) ON DELETE CASCADE,
+  jpeg BLOB NOT NULL
+)`);
+const cachedPoster = db.prepare('SELECT jpeg FROM lecture_posters WHERE lecture_id = ?');
+const savePoster = db.prepare('INSERT OR IGNORE INTO lecture_posters SELECT id, ? FROM lectures WHERE id = ?');
+const extractFrame = promisify(execFile);
+const posterJobs = new Map();
+let posterQueue = Promise.resolve();
+
+async function lecturePoster(id, mime) {
+  const cached = cachedPoster.get(id);
+  if (cached) return cached.jpeg;
+  if (posterJobs.has(id)) return posterJobs.get(id);
+  // Decode one video at a time, sharing the result across simultaneous viewers.
+  const job = posterQueue.then(async () => {
+    const { stdout } = await extractFrame('ffmpeg', [
+      '-nostdin', '-loglevel', 'error', '-protocol_whitelist', 'file',
+      '-f', mime === 'video/mp4' ? 'mov' : 'matroska', '-threads', '1',
+      '-i', resolve(mediaDir, id), '-map', '0:v:0', '-an', '-filter_threads', '1',
+      '-vf', 'scale=640:360:force_original_aspect_ratio=decrease,setsar=1,thumbnail=48',
+      '-frames:v', '1', '-c:v', 'mjpeg', '-threads', '1', '-q:v', '3', '-f', 'image2pipe', 'pipe:1',
+    ], { encoding: 'buffer', timeout: 12000, maxBuffer: 2 * 1024 * 1024 });
+    if (!stdout.length) throw new Error('No video frame');
+    savePoster.run(stdout, id);
+    return stdout;
+  }).finally(() => posterJobs.delete(id));
+  posterJobs.set(id, job);
+  posterQueue = job.catch(() => {});
+  return job;
+}
+
+async function servePoster(req, res, id, session) {
+  const row = authorizedLecture(session, id);
+  let jpeg;
+  try {
+    jpeg = await lecturePoster(id, row.mime_type);
+  } catch {
+    // Older or unreadable media can still be opened in the player.
+  }
+  authorizedLecture(requireUser(getSession(req)), id);
+  if (!jpeg) return res.writeHead(302, { Location: '/lecture-hall.webp' }).end();
+  res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': jpeg.length });
+  res.end(req.method === 'HEAD' ? undefined : jpeg);
+}
+
 async function streamLecture(req, res, id, session) {
   authorizedLecture(session, id);
   const path = resolve(mediaDir, id);
@@ -1335,10 +1383,13 @@ async function route(req, res) {
       return res.writeHead(204).end();
     }
   }
-  const lectureMatch = /^\/api\/lectures\/([a-f0-9-]{36})(\/video)?$/.exec(pathname);
+  const lectureMatch = /^\/api\/lectures\/([a-f0-9-]{36})(\/video|\/poster)?$/.exec(pathname);
   if (lectureMatch) {
-    const [, id, video] = lectureMatch;
-    if (video && (method === 'GET' || method === 'HEAD')) {
+    const [, id, resource] = lectureMatch;
+    if (resource === '/poster' && (method === 'GET' || method === 'HEAD')) {
+      return servePoster(req, res, id, requireUser(session));
+    }
+    if (resource === '/video' && (method === 'GET' || method === 'HEAD')) {
       requireUser(session);
       const destination = req.headers['sec-fetch-dest'];
       if (destination === 'document' || destination === 'iframe' ||
@@ -1347,7 +1398,7 @@ async function route(req, res) {
       }
       return streamLecture(req, res, id, session);
     }
-    if (!video && method === 'PATCH') {
+    if (!resource && method === 'PATCH') {
       requireUser(session, 'admin');
       requireCsrf(req, session);
       const body = await readJson(req);
@@ -1367,7 +1418,7 @@ async function route(req, res) {
       }
       return json(res, 200, { lecture: publicLecture(lecture) });
     }
-    if (!video && method === 'DELETE') {
+    if (!resource && method === 'DELETE') {
       requireUser(session, 'admin');
       requireCsrf(req, session);
       const attachments = listHandouts.all(id);
