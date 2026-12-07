@@ -256,19 +256,34 @@ function handoutManager(lecture) {
   </details>`
 }
 
+function lectureFiles(lecture) {
+  if (!lecture.handouts.length) return ''
+  return `<div class="lecture-files">
+    <h4>ملفات المحاضرة</h4>
+    <ul>${lecture.handouts.map(file => `
+      <li><a download href="${handoutUrl(lecture.id, file.id)}" aria-label="تنزيل ${escapeHTML(file.name)}">
+        <span class="file-format" dir="ltr" aria-hidden="true">${escapeHTML(file.name.split('.').pop().toUpperCase())}</span>
+        <bdi>${escapeHTML(file.name)}</bdi>
+        <span class="download-action" aria-hidden="true">تنزيل <span class="download-icon">↓</span></span>
+      </a></li>`).join('')}</ul>
+  </div>`
+}
+
 function lectureCards(lectures) {
   if (!lectures.length) return `<p class="empty subject-empty">${word('subjectEmpty')}</p>`
-  return `<ul class="card-grid">${lectures.map(lecture => `
-    <li>
-      <button class="lecture-open" type="button" data-play="${escapeHTML(lecture.id)}" aria-label="${word('play', { title: lecture.title })}">
-        <span class="lecture-body">
-          <strong class="lecture-title" dir="auto">${escapeHTML(lecture.title)}</strong>
-          ${lecture.durationMinutes ? `<span class="lecture-meta">${word('length', { count: arabicNumber.format(lecture.durationMinutes) })}</span>` : ''}
-          ${lecture.description ? `<span class="lecture-description" dir="auto">${escapeHTML(lecture.description)}</span>` : ''}
-        </span>
-        <span class="play-icon" aria-hidden="true"></span>
-      </button>
-      ${handoutLinks(lecture)}
+  return `<ul class="lecture-list">${lectures.map(lecture => `
+    <li class="lecture-card">
+      <div class="lecture-heading">
+        <div class="lecture-body">
+          <h3 dir="auto">${escapeHTML(lecture.title)}</h3>
+          ${lecture.description ? `<p dir="auto">${escapeHTML(lecture.description)}</p>` : ''}
+          ${lecture.durationMinutes ? `<small>${word('length', { count: arabicNumber.format(lecture.durationMinutes) })}</small>` : ''}
+        </div>
+        <button class="watch-lecture" type="button" data-play="${escapeHTML(lecture.id)}" aria-label="${word('play', { title: lecture.title })}">
+          <span aria-hidden="true"></span>مشاهدة
+        </button>
+      </div>
+      ${lectureFiles(lecture)}
     </li>
   `).join('')}</ul>`
 }
@@ -281,7 +296,7 @@ function studentLibraryContents(student) {
   return `
     ${subscriptions.length ? `
         <div class="library-layout">
-          <nav class="library-nav" aria-labelledby="library-nav-heading">
+          ${subscriptions.length > 1 ? `<nav class="library-nav" aria-labelledby="library-nav-heading">
             <h2 id="library-nav-heading">${word('mySubjects')}</h2>
             <ul>${subscriptions.map(subject => {
               const count = arabicNumber.format(lecturesBySubject.get(subject.id).length)
@@ -293,7 +308,7 @@ function studentLibraryContents(student) {
                 </a>
               </li>`
             }).join('')}</ul>
-          </nav>
+          </nav>` : ''}
           <div class="library-subjects">${subscriptions.map(subject => `
             <section class="subject-section" id="subject-${subject.id}" aria-labelledby="subject-title-${subject.id}" tabindex="-1">
               <h2 id="subject-title-${subject.id}" dir="auto">${escapeHTML(subject.name)}</h2>
