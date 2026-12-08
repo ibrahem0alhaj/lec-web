@@ -28,6 +28,7 @@ const translations = {
   invalidUsername: 'استخدم من ٣ إلى ٤٠ حرفًا لاتينيًا أو رقمًا.',
   usernameInUse: 'اسم المستخدم مستخدم بالفعل.',
   instructorLogin: 'دخول المُدرّس',
+  studentLogin: 'دخول الطالب',
   studentIntro: 'أدخل رقم الطالب وكلمة المرور، أو الصق بيانات الدخول التي نسخها لك المُدرّس.',
   signInLibraryTitle: 'محاضراتك الجامعية',
   signInLibraryDetail: 'شاهد المحاضرات المسجّلة وحمّل مرفقات المواد التي اشتركت فيها.',
@@ -136,9 +137,8 @@ const state = {
 
 const main = document.querySelector('#main')
 const onPricingPage = /^\/prices\/?$/.test(location.pathname)
-const instructorLink = document.querySelector('#instructor-link')
+const siteHeader = document.querySelector('.site-header')
 const studentLink = document.querySelector('#student-link')
-const footer = document.querySelector('.site-footer')
 const signOut = document.querySelector('#sign-out')
 
 function t(key, values = {}) {
@@ -189,10 +189,10 @@ function errorText(error) {
 }
 
 function renderShell() {
-  signOut.hidden = !state.session?.user
-  instructorLink.hidden = onPricingPage || state.role === 'admin' || Boolean(state.session?.user)
-  studentLink.hidden = !onPricingPage && (state.role !== 'admin' || Boolean(state.session?.user))
-  footer.hidden = instructorLink.hidden
+  const signedIn = Boolean(state.session?.user)
+  siteHeader.hidden = !signedIn && !onPricingPage
+  signOut.hidden = !signedIn
+  studentLink.hidden = !onPricingPage
 }
 
 function authTemplate() {
@@ -202,7 +202,10 @@ function authTemplate() {
   return `
     <div class="auth">
       <section class="auth-content" aria-labelledby="login-heading">
-        <h1 id="login-heading">${word(heading)}</h1>
+        <div class="auth-heading">
+          <img class="brand-mark auth-logo" src="/ishraqat-fahm.webp" alt="إشراقة فهم" width="256" height="244">
+          <h1 id="login-heading">${word(heading)}</h1>
+        </div>
         <p class="intro">${word(intro)}</p>
         <form id="login-form">
           <label class="field">
@@ -220,7 +223,11 @@ function authTemplate() {
           <p class="notice" id="login-notice" role="status"></p>
           <button type="submit" class="primary">${word('signIn')}</button>
         </form>
-        ${admin ? '' : `<a class="secondary login-prices" href="/prices">${word('pricing')}</a>`}
+        <div class="auth-links">
+          ${admin ? `<a class="header-link" href="/student">${word('studentLogin')}</a>` : `
+            <a class="header-link" href="/prices">${word('pricing')}</a>
+            <a class="header-link" href="/admin">${word('instructorLogin')}</a>`}
+        </div>
       </section>
       <div class="auth-image" ${admin ? 'aria-hidden="true"' : ''}>
         ${admin ? '' : `<div class="auth-image-copy">
