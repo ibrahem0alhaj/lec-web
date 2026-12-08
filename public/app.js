@@ -29,8 +29,9 @@ const translations = {
   usernameInUse: 'اسم المستخدم مستخدم بالفعل.',
   instructorLogin: 'دخول المُدرّس',
   studentIntro: 'أدخل رقم الطالب وكلمة المرور، أو الصق بيانات الدخول التي نسخها لك المُدرّس.',
+  signInLibraryTitle: 'محاضراتك الجامعية',
+  signInLibraryDetail: 'شاهد المحاضرات المسجّلة وحمّل مرفقات المواد التي اشتركت فيها.',
   adminIntro: 'سجّل الدخول لرفع المحاضرات وإدارة اشتراكات المواد.',
-  adminNote: 'هذه الصفحة مخصصة لحساب المُدرّس.',
   library: 'مكتبة المحاضرات', welcomeStudent: 'أهلًا، {name}',
   mySubjects: 'موادي', lectureCount: 'عدد المحاضرات: {count}',
   subjectEmpty: 'لم تُنشر محاضرات لهذه المادة بعد.', noSubscriptions: 'لم يُفعّل المُدرّس اشتراكك في أي مادة بعد.', noAssignedSubjects: 'لا توجد مواد معيّنة.',
@@ -53,8 +54,7 @@ const translations = {
   subjectExists: 'اسم المادة موجود بالفعل.', invalidSubject: 'اختر مادة متاحة.',
   changeSubject: 'نقل إلى مادة أخرى', saveSubject: 'نقل', subjectChanged: 'تم نقل المحاضرة.',
   emptyLectures: 'لم تُنشر أي محاضرات بعد.',
-  instructorWorkspace: 'لوحة المُدرّس', adminHeading: 'أدِر محاضراتك وطلابك.',
-  adminSummary: 'ارفع المحاضرات وفعّل اشتراكات الطلاب بعد استلام الدفع.',
+  instructorWorkspace: 'لوحة المُدرّس',
   lectures: 'المحاضرات', students: 'الطلاب', upload: 'رفع محاضرة', uploading: 'جارٍ الرفع…',
   uploadSuccess: 'تم رفع المحاضرة.', manageLectures: 'المحاضرات المنشورة', title: 'عنوان المحاضرة', description: 'الوصف',
   subject: 'المادة', duration: 'المدة بالدقائق',
@@ -137,6 +137,8 @@ const state = {
 const main = document.querySelector('#main')
 const onPricingPage = /^\/prices\/?$/.test(location.pathname)
 const instructorLink = document.querySelector('#instructor-link')
+const studentLink = document.querySelector('#student-link')
+const footer = document.querySelector('.site-footer')
 const signOut = document.querySelector('#sign-out')
 
 function t(key, values = {}) {
@@ -189,6 +191,8 @@ function errorText(error) {
 function renderShell() {
   signOut.hidden = !state.session?.user
   instructorLink.hidden = onPricingPage || state.role === 'admin' || Boolean(state.session?.user)
+  studentLink.hidden = !onPricingPage && (state.role !== 'admin' || Boolean(state.session?.user))
+  footer.hidden = instructorLink.hidden
 }
 
 function authTemplate() {
@@ -217,8 +221,13 @@ function authTemplate() {
           <button type="submit" class="primary">${word('signIn')}</button>
         </form>
         ${admin ? '' : `<a class="secondary login-prices" href="/prices">${word('pricing')}</a>`}
-        ${admin && !ownerPath ? `<p class="auth-note"><span class="lock" aria-hidden="true"></span>${word('adminNote')}</p>` : ''}
       </section>
+      <div class="auth-image" ${admin ? 'aria-hidden="true"' : ''}>
+        ${admin ? '' : `<div class="auth-image-copy">
+          <p class="auth-image-title">${word('signInLibraryTitle')}</p>
+          <p>${word('signInLibraryDetail')}</p>
+        </div>`}
+      </div>
     </div>`
 }
 
@@ -322,7 +331,7 @@ function studentTemplate() {
   const student = state.session.user
   return `
     <div class="workspace student-library">
-      <header class="student-header">
+      <header class="student-header page-banner">
         <p class="student-greeting" dir="auto">${word('welcomeStudent', { name: student.name })}</p>
         <h1>${word('library')}</h1>
       </header>
@@ -379,7 +388,7 @@ function adminLectures() {
           <p id="upload-notice" class="notice" role="status"></p>
         </form>` : `<p class="empty">${word('noSubjects')}</p><button type="button" class="secondary" data-tab="subjects">${word('subjects')}</button>`}
       </section>
-      <section aria-labelledby="manage-lectures-heading">
+      <section class="panel list-panel" aria-labelledby="manage-lectures-heading">
         <h2 id="manage-lectures-heading">${word('manageLectures')}</h2>
         ${items ? `<ul class="manage-list">${items}</ul>` : `<p class="empty">${word('emptyLectures')}</p>`}
       </section>
@@ -491,7 +500,7 @@ function adminStudents() {
           </form>
         `}
       </section>
-      <section aria-labelledby="student-accounts-heading">
+      <section class="panel list-panel" aria-labelledby="student-accounts-heading">
         <h2 id="student-accounts-heading">${word('studentAccounts')}</h2>
         ${state.students.length ? `<div class="student-filters" id="student-filters">
           <label class="field">${word('filterSubject')}
@@ -528,7 +537,7 @@ function priceFields(prices) {
 
 function pricingTemplate(subjects) {
   return `<div class="workspace pricing-page">
-    <header class="pricing-heading">
+    <header class="pricing-heading page-banner">
       <h1>${word('pricing')}</h1>
       <p>${word('pricesCurrency')}</p>
     </header>
@@ -574,7 +583,7 @@ function adminSubjects() {
           <p id="subject-notice" class="notice" role="status"></p>
         </form>
       </section>
-      <section>
+      <section class="panel list-panel">
         <h2>${word('subjects')}</h2>
         ${items ? `<ul class="manage-list">${items}</ul>` : `<p class="empty">${word('noPublishedSubjects')}</p>`}
       </section>
@@ -667,7 +676,7 @@ function ownerInstructors() {
           <p class="notice" id="instructor-notice" role="status"></p>
         </form>
       </section>
-      <section>
+      <section class="panel list-panel">
         <h2>${word('instructors')}</h2>
         ${state.instructors.length ? `<ul class="manage-list">${state.instructors.map(instructor => `
           <li>
@@ -690,32 +699,25 @@ function ownerInstructors() {
 
 function adminTemplate() {
   const isOwner = ownerPath && state.session.user.owner
-  const tabs = { lectures: adminLectures, subjects: adminSubjects, students: adminStudents }
-  if (isOwner) {
-    tabs.overview = ownerOverview
-    tabs.instructors = ownerInstructors
+  const tabs = {
+    ...(isOwner ? { overview: ownerOverview, instructors: ownerInstructors } : {}),
+    lectures: adminLectures, subjects: adminSubjects, students: adminStudents
   }
   return `
-    <div class="workspace">
-      <header class="workspace-header">
-        ${isOwner ? `<h1>${word('ownerWorkspace')}</h1>` : `
-          <p class="kicker">${word('instructorWorkspace')}</p>
-          <h1>${word('adminHeading')}</h1>
-          <p class="intro">${word('adminSummary')}</p>
-        `}
+    <div class="workspace management">
+      <header class="management-heading page-banner">
+        <h1>${word(isOwner ? 'ownerWorkspace' : 'instructorWorkspace')}</h1>
       </header>
-      <nav class="tabs" aria-label="${word(isOwner ? 'ownerWorkspace' : 'instructorWorkspace')}">
-        ${isOwner ? `
-          <button type="button" data-tab="overview" aria-pressed="${state.tab === 'overview'}">${word('overview')}</button>
-          <button type="button" data-tab="instructors" aria-pressed="${state.tab === 'instructors'}">${word('instructors')}</button>
-        ` : ''}
-        <button type="button" data-tab="lectures" aria-pressed="${state.tab === 'lectures'}">${word('lectures')}</button>
-        <button type="button" data-tab="subjects" aria-pressed="${state.tab === 'subjects'}">${word('subjects')}</button>
-        <button type="button" data-tab="students" aria-pressed="${state.tab === 'students'}">${word('students')}</button>
-      </nav>
-      <p class="notice" id="admin-notice" role="status"></p>
-      <section class="panel device-alerts" id="device-alerts" aria-live="polite" hidden></section>
-      ${tabs[state.tab]()}
+      <div class="management-layout">
+        <nav class="tabs" aria-label="${word(isOwner ? 'ownerWorkspace' : 'instructorWorkspace')}">
+          ${Object.keys(tabs).map(tab => `<button type="button" data-tab="${tab}" aria-pressed="${state.tab === tab}">${word(tab)}</button>`).join('')}
+        </nav>
+        <div class="management-content">
+          <p class="notice" id="admin-notice" role="status"></p>
+          <section class="panel device-alerts" id="device-alerts" aria-live="polite" hidden></section>
+          ${tabs[state.tab]()}
+        </div>
+      </div>
       ${dialogTemplate()}
     </div>`
 }
@@ -864,7 +866,8 @@ async function login(form) {
     const session = await request(ownerPath ? ownerPath + '/login' : '/api/login', { method: 'POST', data })
     history.replaceState(null, '', dashboardPath)
     await initialize(session)
-    main.focus()
+    main.focus({ preventScroll: true })
+    window.scrollTo(0, 0)
   } catch (error) {
     setNotice(notice, errorText(error))
   } finally {

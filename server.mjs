@@ -1115,7 +1115,10 @@ const publicTypes = {
   '.woff2': 'font/woff2',
 };
 
-const cacheableAssets = new Set(['/app.js', '/styles.css', '/ishraqat-fahm.webp', '/lecture-hall.webp']);
+const cacheableAssets = new Set([
+  '/app.js', '/styles.css', '/ishraqat-fahm.webp', '/lecture-hall.webp',
+  '/fonts/plex-arabic-regular.woff2', '/fonts/plex-arabic-bold.woff2',
+]);
 
 async function ownerOverview(req, res) {
   const disk = await statfs(mediaDir);
