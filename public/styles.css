@@ -107,7 +107,7 @@ button:disabled { cursor: not-allowed; opacity: .65; }
   display: flex;
   align-items: end;
   padding: clamp(24px, 4vw, 52px);
-  background: linear-gradient(0deg, var(--burgundy-dark), rgb(77 20 41 / 20%) 87%), url("/lecture-hall.webp") 52% center / cover;
+  background: linear-gradient(0deg, var(--burgundy-dark), rgb(77 20 41 / 20%) 87%), url("/artwork/today.webp") 52% center / cover;
   color: var(--white);
 }
 .auth-image-copy { max-width: 32ch; border-inline-start: 2px solid var(--gold); padding-inline-start: 18px; }
@@ -150,6 +150,9 @@ textarea { resize: vertical; min-height: 96px; }
 .text-button { border: 0; padding: 6px; background: transparent; color: var(--burgundy-dark); }
 .text-button:hover { background: var(--soft); }
 .auth .primary { width: 100%; min-height: 48px; margin-top: 3px; }
+.auth-remember { display: flex; align-items: center; gap: 9px; min-height: 44px; margin-top: -8px; cursor: pointer; }
+.auth-remember input { flex: none; width: 19px; height: 19px; min-height: 0; accent-color: var(--burgundy); }
+.remember-hint { display: block; margin-block: -5px 12px; margin-inline-start: 28px; color: var(--muted); font-size: .85rem; }
 .notice { color: var(--danger); margin: 8px 0 12px; font-size: .9375rem; font-weight: 700; overflow-wrap: anywhere; }
 .notice:empty { display: none; }
 .notice.success { color: var(--burgundy); }
@@ -167,7 +170,7 @@ textarea { resize: vertical; min-height: 96px; }
   display: grid;
   align-content: center;
   min-height: clamp(145px, 20vw, 238px);
-  background: linear-gradient(to left, var(--burgundy-dark) 18%, rgb(77 20 41 / 91%) 44%, rgb(77 20 41 / 22%)), url("/lecture-hall.webp") left 44% / cover;
+  background: linear-gradient(to left, var(--burgundy-dark) 18%, rgb(77 20 41 / 91%) 44%, rgb(77 20 41 / 22%)), url("/artwork/today.webp") left 44% / cover;
 }
 .student-greeting { margin: 0 0 5px; color: var(--soft); font-size: .98rem; overflow-wrap: anywhere; }
 .library-layout:has(.library-nav) { display: grid; grid-template-columns: minmax(162px, .22fr) minmax(0, 1fr); gap: 22px; align-items: start; }

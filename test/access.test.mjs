@@ -9,6 +9,19 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { dailyArtworkPath, dailyArtworkPaths } from '../daily-artwork.mjs';
+
+test('daily artwork cycles at midnight in Riyadh', () => {
+  const start = Date.parse('2026-12-07T21:00:00Z');
+  const oneDay = 86_400_000;
+  assert.equal(dailyArtworkPath(new Date(start - 1)), dailyArtworkPaths[9]);
+  assert.equal(dailyArtworkPath(new Date(start)), dailyArtworkPaths[0]);
+  assert.equal(dailyArtworkPath(new Date(start + oneDay - 1)), dailyArtworkPaths[0]);
+  assert.equal(dailyArtworkPath(new Date(start + oneDay)), dailyArtworkPaths[1]);
+  assert.deepEqual(Array.from({ length: 10 }, (_, day) =>
+    dailyArtworkPath(new Date(start + day * oneDay))), dailyArtworkPaths);
+  assert.equal(dailyArtworkPath(new Date(start + 10 * oneDay)), dailyArtworkPaths[0]);
+});
 
 test('site routes, account controls and video access enforce their contracts', async (t) => {
   const mediaDirectory = await mkdtemp(join(tmpdir(), 'lec-web-test-'));
@@ -85,6 +98,26 @@ test('site routes, account controls and video access enforce their contracts', a
     await response.arrayBuffer();
   }
 
+  for (const path of dailyArtworkPaths) {
+    const asset = await get(path, { method: 'HEAD' });
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers.get('content-type'), 'image/webp');
+    assert.ok(Number(asset.headers.get('content-length')) > 0);
+  }
+  const before = dailyArtworkPath();
+  const dailyArt = await get('/artwork/today.webp');
+  assert.equal(dailyArt.status, 200);
+  assert.match(dailyArt.headers.get('cache-control'), /no-cache/);
+  const dailyBytes = Buffer.from(await dailyArt.arrayBuffer());
+  const matching = await Promise.all([...new Set([before, dailyArtworkPath()])].map(async path => {
+    const asset = await get(path);
+    return dailyBytes.equals(Buffer.from(await asset.arrayBuffer()));
+  }));
+  assert.ok(matching.some(Boolean));
+  const legacyArt = await get('/lecture-hall.webp', { method: 'HEAD' });
+  assert.equal(legacyArt.status, 200);
+  assert.equal(legacyArt.headers.get('content-type'), 'image/webp');
+
   const json = { 'Content-Type': 'application/json' };
   const login = async (username, password, role, headers = {}) => {
     const response = await get('/api/login', {
@@ -95,12 +128,14 @@ test('site routes, account controls and video access enforce their contracts', a
     assert.equal(response.status, 200);
     const { user, csrfToken } = await response.json();
     assert.equal(user.role, role);
-    return { Cookie: response.headers.getSetCookie().map(cookie => cookie.split(';')[0]).join('; '), 'X-CSRF-Token': csrfToken };
+    const cookies = response.headers.getSetCookie();
+    assert.match(cookies.find(cookie => cookie.startsWith('lec_session=')), /; Max-Age=43200(?:;|$)/);
+    return { Cookie: cookies.map(cookie => cookie.split(';')[0]).join('; '), 'X-CSRF-Token': csrfToken };
   };
 
   const instructor = await login(adminUsername, adminPassword, 'admin');
-  const ownerLogin = (path, username, password) => get(path, {
-    method: 'POST', headers: json, body: JSON.stringify({ username, password, role: 'admin' }),
+  const ownerLogin = (path, username, password, rememberMe) => get(path, {
+    method: 'POST', headers: json, body: JSON.stringify({ username, password, role: 'admin', rememberMe }),
   });
   assert.equal((await get('/control-' + 'b'.repeat(48))).status, 404);
   assert.equal((await get(ownerPath)).headers.get('x-robots-tag'), 'noindex, nofollow');
@@ -108,8 +143,9 @@ test('site routes, account controls and video access enforce their contracts', a
   assert.equal((await get('/api/owner/overview', { headers: instructor })).status, 403);
   assert.equal((await ownerLogin(ownerPath + '/login', adminUsername, adminPassword)).status, 401);
   assert.equal((await ownerLogin('/api/login', 'site-owner', ownerPassword)).status, 401);
-  const ownerResponse = await ownerLogin(ownerPath + '/login', 'site-owner', ownerPassword);
+  const ownerResponse = await ownerLogin(ownerPath + '/login', 'site-owner', ownerPassword, true);
   assert.equal(ownerResponse.status, 200);
+  assert.match(ownerResponse.headers.getSetCookie()[0], /; Max-Age=604800(?:;|$)/);
   const ownerSession = await ownerResponse.json();
   assert.equal(ownerSession.user.owner, true);
   const owner = {
@@ -227,7 +263,7 @@ test('site routes, account controls and video access enforce their contracts', a
   // The minimal MP4 header above has no decodable frame.
   const fallback = await get(poster, { headers: student, redirect: 'manual' });
   assert.equal(fallback.status, 302);
-  assert.equal(fallback.headers.get('location'), '/lecture-hall.webp');
+  assert.ok(dailyArtworkPaths.includes(fallback.headers.get('location')));
 
   await t.test('poster images use the current lecture permissions even after generation', async t => {
     const clip = spawnSync('ffmpeg', [
@@ -328,18 +364,31 @@ test('site routes, account controls and video access enforce their contracts', a
   assert.ok(logout.ok);
   assert.equal((await get(media, { headers: student })).status, 401);
 
-  const attemptStudentLogin = (password, headers = {}) => get('/api/login', {
+  const attemptStudentLogin = (password, headers = {}, rememberMe) => get('/api/login', {
     method: 'POST',
     headers: { ...json, ...headers },
-    body: JSON.stringify({ username: studentId, password, role: 'student' }),
+    body: JSON.stringify({ username: studentId, password, role: 'student', rememberMe }),
   });
   const registeredCookie = student.Cookie.split('; ').find(cookie => cookie.startsWith('lec_device='));
   assert.ok(registeredCookie);
   const changedIp = { Cookie: registeredCookie, 'X-Real-IP': '192.0.2.11' };
-  const knownLogin = await attemptStudentLogin(studentPassword, changedIp);
+  const signedInAt = Date.now();
+  const knownLogin = await attemptStudentLogin(studentPassword, changedIp, true);
   assert.equal(knownLogin.status, 200);
+  const rememberedCookie = knownLogin.headers.getSetCookie().find(cookie => cookie.startsWith('lec_session='));
+  assert.match(rememberedCookie, /; HttpOnly; SameSite=Strict; Max-Age=2592000(?:;|$)/);
+  const sessionDb = new DatabaseSync(join(mediaDirectory, 'lec-web.sqlite'), { readOnly: true });
+  try {
+    const { expires_at } = sessionDb.prepare(`
+      SELECT s.expires_at FROM sessions s JOIN users u ON u.email = s.email WHERE u.username = ?
+    `).get(studentId);
+    assert.ok(expires_at >= signedInAt + 2592000 * 1000 && expires_at <= Date.now() + 2592000 * 1000);
+  } finally {
+    sessionDb.close();
+  }
   const knownSession = knownLogin.headers.getSetCookie().map(cookie => cookie.split(';')[0]).join('; ');
   assert.ok(knownSession.includes(registeredCookie));
+  assert.equal((await (await get('/api/session', { headers: { Cookie: knownSession } })).json()).user.username, studentId);
   const playbackAfterNetworkChange = await get(media, { headers: { Cookie: knownSession, 'X-Real-IP': '192.0.2.12', Range: 'bytes=4-7' } });
   assert.equal(playbackAfterNetworkChange.status, 206);
   await playbackAfterNetworkChange.arrayBuffer();
@@ -350,7 +399,7 @@ test('site routes, account controls and video access enforce their contracts', a
 
   const alerts = async () => (await (await get('/api/device-alerts', { headers: instructor })).json()).alerts;
   for (let attempts = 1; attempts <= 4; attempts++) {
-    const blocked = await attemptStudentLogin(studentPassword);
+    const blocked = await attemptStudentLogin(studentPassword, {}, true);
     assert.equal(blocked.status, 403);
     const result = await blocked.json();
     assert.equal(result.code, 'DEVICE_MISMATCH');

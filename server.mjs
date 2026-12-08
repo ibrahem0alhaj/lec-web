@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { dailyArtworkPath, dailyArtworkPaths } from './daily-artwork.mjs';
 
 const host = process.env.HOST || '0.0.0.0';
 const port = Number(process.env.PORT || 3000);
@@ -27,6 +28,8 @@ const trustedProxyIps = new Set((process.env.TRUSTED_PROXY_IPS || '').split(',')
 const deviceAlertThreshold = 4;
 const deviceCookieSeconds = 400 * 24 * 60 * 60;
 const sessionLifetimeSeconds = 12 * 60 * 60;
+const rememberedStudentSessionSeconds = 30 * 24 * 60 * 60;
+const rememberedStaffSessionSeconds = 7 * 24 * 60 * 60;
 const maxVideoBytes = 600 * 1024 * 1024;
 const deriveKey = promisify(scrypt);
 
@@ -537,7 +540,8 @@ async function signIn(req, res, ownerSignIn = false) {
   const body = await readJson(req);
   const username = normalizeUsername(body.username);
   if (!usernamePattern.test(username) || !['student', 'admin'].includes(body.role) ||
-      typeof body.password !== 'string' || body.password.length > 256) {
+      typeof body.password !== 'string' || body.password.length > 256 ||
+      (body.rememberMe !== undefined && typeof body.rememberMe !== 'boolean')) {
     badInput('أدخل اسم المستخدم وكلمة المرور ونوع الحساب.');
   }
   const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
@@ -584,19 +588,21 @@ async function signIn(req, res, ownerSignIn = false) {
     cookies.push(privateCookie('lec_device', deviceToken, deviceCookieSeconds));
 
     const existingSession = getSession(req);
-    if (existingSession?.email === email) {
+    if (existingSession?.email === email && body.rememberMe === undefined) {
       loginAttempts.delete(accountLimitKey);
       res.setHeader('Set-Cookie', cookies);
       json(res, 200, { user: publicUser(current), csrfToken: existingSession.csrf_token });
       return;
     }
   }
+  const rememberedLifetime = current.role === 'student' ? rememberedStudentSessionSeconds : rememberedStaffSessionSeconds;
+  const lifetime = body.rememberMe ? rememberedLifetime : sessionLifetimeSeconds;
   const token = randomBytes(32).toString('hex');
   const csrfToken = randomBytes(32).toString('hex');
-  sessions.create.run(sessionHash(token), email, csrfToken, Date.now() + sessionLifetimeSeconds * 1000);
+  sessions.create.run(sessionHash(token), email, csrfToken, Date.now() + lifetime * 1000);
   stopStreams(stream => stream.email === email);
   loginAttempts.delete(accountLimitKey);
-  cookies.unshift(privateCookie('lec_session', token, sessionLifetimeSeconds));
+  cookies.unshift(privateCookie('lec_session', token, lifetime));
   res.setHeader('Set-Cookie', cookies);
   json(res, 200, { user: publicUser(current), csrfToken });
 }
@@ -1037,7 +1043,7 @@ async function servePoster(req, res, id, session) {
     // Older or unreadable media can still be opened in the player.
   }
   authorizedLecture(requireUser(getSession(req)), id);
-  if (!jpeg) return res.writeHead(302, { Location: '/lecture-hall.webp' }).end();
+  if (!jpeg) return res.writeHead(302, { Location: dailyArtworkPath() }).end();
   res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': jpeg.length });
   res.end(req.method === 'HEAD' ? undefined : jpeg);
 }
@@ -1116,8 +1122,9 @@ const publicTypes = {
 };
 
 const cacheableAssets = new Set([
-  '/app.js', '/styles.css', '/ishraqat-fahm.webp', '/lecture-hall.webp',
+  '/app.js', '/styles.css', '/ishraqat-fahm.webp',
   '/fonts/plex-arabic-regular.woff2', '/fonts/plex-arabic-bold.woff2',
+  ...dailyArtworkPaths,
 ]);
 
 async function ownerOverview(req, res) {
@@ -1196,6 +1203,9 @@ async function manageInstructors(req, res) {
 async function servePublic(req, res, pathname) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'طريقة الطلب غير مسموح بها.');
+  }
+  if (pathname === '/artwork/today.webp' || pathname === '/lecture-hall.webp') {
+    pathname = dailyArtworkPath();
   }
   const ownerPage = ownerLoginPath && (pathname === ownerLoginPath || pathname === ownerLoginPath + '/');
   if (ownerPage) res.setHeader('X-Robots-Tag', 'noindex, nofollow');

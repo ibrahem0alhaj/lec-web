@@ -10,6 +10,8 @@ const translations = {
   newestFirst: 'الأحدث أولًا', oldestFirst: 'الأقدم أولًا', noMatchingStudents: 'لا توجد حسابات تطابق التصفية.',
   matchingStudents: 'عدد الحسابات المطابقة: {count}',
   password: 'كلمة المرور', passwordHint: 'أدخل كلمة المرور',
+  rememberSignIn: 'تذكّر تسجيل دخولي', rememberSignInHint: 'على هذا المتصفح لمدة {days} أيام.',
+  rememberStudentSignInHint: 'على هذا المتصفح لمدة {days} يومًا.',
   showPassword: 'إظهار كلمة المرور', hidePassword: 'إخفاء كلمة المرور',
   show: 'إظهار', hide: 'إخفاء', signIn: 'تسجيل الدخول', signingIn: 'جارٍ تسجيل الدخول…',
   ownerLogin: 'دخول مالك الموقع', ownerIntro: 'سجّل الدخول لإدارة الموقع ومراجعة التخزين والحسابات.',
@@ -220,6 +222,11 @@ function authTemplate() {
               <button class="password-toggle" type="button" id="password-toggle" aria-controls="login-password" aria-label="${word('showPassword')}">${word('show')}</button>
             </span>
           </div>
+          <label class="auth-remember">
+            <input type="checkbox" name="rememberMe" aria-describedby="remember-hint">
+            <span>${word('rememberSignIn')}</span>
+          </label>
+          <small id="remember-hint" class="remember-hint">${word(admin ? 'rememberSignInHint' : 'rememberStudentSignInHint', { days: arabicNumber.format(admin ? 7 : 30) })}</small>
           <p class="notice" id="login-notice" role="status"></p>
           <button type="submit" class="primary">${word('signIn')}</button>
         </form>
@@ -865,6 +872,7 @@ function sessionExpired(error) {
 
 async function login(form) {
   const data = Object.fromEntries(new FormData(form))
+  data.rememberMe = form.elements.rememberMe.checked
   data.role = state.role
   const notice = document.querySelector('#login-notice')
   setNotice(notice, '')
