@@ -2,6 +2,15 @@
 
 An Arabic-language website for selling access to recorded university lectures. The instructor collects payments in person, generates a numeric login for each student and assigns access by subject. The app uses Node.js 24 and SQLite and has no external package dependencies.
 
+## Features
+
+- **Student library** — Arabic right-to-left interface, assigned subjects, private video streaming, lecture attachments, and optional remembered sign-in.
+- **Continue Watching** — Resume from the last saved position. Lectures are marked watched when they finish, and students can change the marker manually.
+- **Playback preferences** — The player remembers speed, volume, and mute in the current browser. Devices that use hardware volume controls still manage volume at the device level.
+- **Next Lecture** — When a video ends, a button opens the next lecture in the same subject, in publication order. Playback advances when the student selects it.
+- **Instructor tools** — Upload lectures and attachments, manage subjects and prices, generate student credentials, and manage subscriptions and browser access.
+- **Owner dashboard** — View storage and traffic, review enrollment and lecture totals, and manage instructor accounts.
+
 ## Start the site
 
 Install FFmpeg on the host for automatic lecture preview images. The Docker image includes it.

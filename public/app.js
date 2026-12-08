@@ -54,6 +54,7 @@ const translations = {
   adminIntro: 'سجّل الدخول لرفع المحاضرات وإدارة اشتراكات المواد.',
   library: 'مكتبة المحاضرات', welcomeStudent: 'أهلًا، {name}',
   continueWatching: 'متابعة المشاهدة', resumeLecture: 'استئناف المحاضرة', stoppedAt: 'توقّفت عند',
+  playbackSpeed: 'سرعة التشغيل', nextLecture: 'المحاضرة التالية',
   watchProgress: 'تقدّم المشاهدة', watchedLecture: 'تمت المشاهدة',
   markWatched: 'وضع علامة تمت المشاهدة', unmarkWatched: 'إلغاء علامة المشاهدة',
   watchedSaved: 'تم وضع علامة تمت المشاهدة.', watchedCleared: 'تم إلغاء علامة المشاهدة.',
@@ -428,6 +429,41 @@ function studentTemplate() {
 
 const progressWrites = new Map()
 let playerProgress = null
+const playbackRates = [.25, .5, .75, 1, 1.25, 1.5, 1.75, 2]
+const playbackRateFormat = new Intl.NumberFormat('ar-SA', { maximumFractionDigits: 2 })
+const playbackSettingsKey = 'ishraqat-fahm:playback-settings'
+let playbackSettings = readPlaybackSettings()
+
+function readPlaybackSettings() {
+  let saved
+  try {
+    saved = JSON.parse(localStorage.getItem(playbackSettingsKey))
+  } catch {
+    // Playback still works when the browser blocks storage or the value is invalid.
+  }
+  return {
+    rate: validPlaybackRate(saved?.rate) ? saved.rate : 1,
+    volume: Number.isFinite(saved?.volume) && saved.volume >= 0 && saved.volume <= 1 ? saved.volume : 1,
+    muted: saved?.muted === true
+  }
+}
+
+function validPlaybackRate(rate) {
+  return Number.isFinite(rate) && rate >= .25 && rate <= 4
+}
+
+function rememberPlaybackSettings(changes) {
+  playbackSettings = { ...playbackSettings, ...changes }
+  try {
+    localStorage.setItem(playbackSettingsKey, JSON.stringify(playbackSettings))
+  } catch {
+    // Keep the settings for the current page when storage is unavailable.
+  }
+}
+
+function playbackRateLabel(rate) {
+  return playbackRateFormat.format(rate) + '×'
+}
 
 function updateLibraryProgress(lecture, progress) {
   lecture.progress = progress
@@ -771,7 +807,7 @@ function dialogTemplate() {
     <dialog id="player-dialog" aria-labelledby="player-title">
       <div class="player-content">
         <div class="dialog-heading">
-          <h2 id="player-title" dir="auto"></h2>
+          <h2 id="player-title" dir="auto" tabindex="-1"></h2>
           <div class="player-actions">
             <button class="secondary" type="button" id="fullscreen-player">${word('fullscreen')}</button>
             <button class="secondary" type="button" id="close-player">${word('close')}</button>
@@ -780,6 +816,16 @@ function dialogTemplate() {
         <div class="player-frame">
           <video controls playsinline controlslist="nodownload noremoteplayback nofullscreen" disablepictureinpicture disableremoteplayback preload="metadata">${word('videoFallback')}</video>
           ${state.session.user.role === 'student' ? `<span class="watermark" dir="ltr" aria-hidden="true">${escapeHTML(state.session.user.username)}</span>` : ''}
+        </div>
+        <div class="player-toolbar">
+          <label class="player-speed">${word('playbackSpeed')}
+            <select id="player-speed" dir="ltr">${playbackRates.map(rate =>
+              `<option value="${rate}">${escapeHTML(playbackRateLabel(rate))}</option>`).join('')}
+            </select>
+          </label>
+          ${state.session.user.role === 'student' ? `<button class="primary" type="button" id="next-lecture" hidden>
+            ${word('nextLecture')} <bdi></bdi>
+          </button>` : ''}
         </div>
         <div id="player-handouts"></div>
         <p class="notice" id="player-notice" role="status"></p>
@@ -985,6 +1031,22 @@ function render() {
   if (state.notice) setNotice(document.querySelector('#admin-notice'), t(state.notice), true)
   const dialog = document.querySelector('#player-dialog')
   const video = dialog.querySelector('video')
+  const speed = dialog.querySelector('#player-speed')
+  speed.addEventListener('change', () => { video.playbackRate = Number(speed.value) })
+  video.addEventListener('ratechange', () => {
+    if (!dialog.open || !validPlaybackRate(video.playbackRate)) return
+    const rate = video.playbackRate
+    if (!Array.from(speed.options).some(option => Number(option.value) === rate)) {
+      speed.add(new Option(playbackRateLabel(rate), rate))
+    }
+    speed.value = rate
+    if (rate !== playbackSettings.rate) rememberPlaybackSettings({ rate })
+  })
+  video.addEventListener('volumechange', () => {
+    if (dialog.open && (video.volume !== playbackSettings.volume || video.muted !== playbackSettings.muted)) {
+      rememberPlaybackSettings({ volume: video.volume, muted: video.muted })
+    }
+  })
   if (user.role === 'student') {
     video.addEventListener('loadedmetadata', () => {
       if (playerProgress?.video !== video) return
@@ -997,7 +1059,13 @@ function render() {
     video.addEventListener('timeupdate', () => savePlayerProgress({ periodic: true }))
     video.addEventListener('pause', () => savePlayerProgress())
     video.addEventListener('seeked', () => savePlayerProgress({ periodic: true }))
-    video.addEventListener('ended', () => savePlayerProgress({ ended: true }))
+    video.addEventListener('ended', () => {
+      savePlayerProgress({ ended: true })
+      updateNextLecture(dialog)
+    })
+    for (const event of ['play', 'seeking', 'emptied']) {
+      video.addEventListener(event, () => { dialog.querySelector('#next-lecture').hidden = true })
+    }
   }
   dialog.addEventListener('fullscreenchange', () => updateFullscreenButton(dialog))
   for (const event of ['webkitbeginfullscreen', 'webkitendfullscreen']) {
@@ -1460,16 +1528,48 @@ function openPlayer(id) {
   if (!lecture) return
   const dialog = document.querySelector('#player-dialog')
   if (dialog.open) return
+  playLecture(dialog, lecture)
+}
+
+function nextLecture(dialog) {
+  if (!dialog.open || state.session?.user?.role !== 'student' || !dialog.querySelector('video').ended) return
+  const index = state.lectures.findIndex(lecture => String(lecture.id) === dialog.dataset.lectureId)
+  if (index < 0) return
+  // The library lists newest first. Play lectures from older to newer within the subject.
+  const { subjectId } = state.lectures[index]
+  return state.lectures.findLast((lecture, position) => position < index && lecture.subjectId === subjectId)
+}
+
+function updateNextLecture(dialog) {
+  const button = dialog.querySelector('#next-lecture')
+  if (!button) return
+  const lecture = nextLecture(dialog)
+  button.hidden = !lecture
+  if (lecture) button.querySelector('bdi').textContent = lecture.title
+}
+
+function playLecture(dialog, lecture) {
+  const id = String(lecture.id)
   const video = dialog.querySelector('video')
+  const title = dialog.querySelector('#player-title')
+  const switchingLecture = dialog.open
   if (state.session?.user?.role === 'student') {
     playerProgress = { id, video, dialog, resumeAt: resumePosition(lecture.progress), ready: false, lastReport: performance.now(), lastPosition: 0 }
+    dialog.querySelector('#next-lecture').hidden = true
   }
   dialog.dataset.lectureId = id
-  dialog.querySelector('#player-title').textContent = lecture.title
+  title.textContent = lecture.title
   dialog.querySelector('#player-handouts').innerHTML = handoutLinks(lecture)
   setNotice(dialog.querySelector('#player-notice'), '')
-  dialog.showModal()
-  video.src = '/api/lectures/' + encodeURIComponent(lecture.id) + '/video'
+  if (!switchingLecture) dialog.showModal()
+  else title.focus({ preventScroll: true })
+  const { rate, volume, muted } = playbackSettings
+  video.defaultPlaybackRate = rate
+  video.src = '/api/lectures/' + encodeURIComponent(id) + '/video'
+  video.playbackRate = rate
+  video.volume = volume
+  video.muted = muted
+  dialog.querySelector('#player-speed').value = rate
   video.play().catch(() => {})
 }
 
@@ -1712,6 +1812,11 @@ main.addEventListener('click', event => {
     toggleFullscreen(document.querySelector('#player-dialog'))
   } else if (button.id === 'close-player') {
     document.querySelector('#player-dialog').close()
+  } else if (button.id === 'next-lecture' && !button.hidden) {
+    const dialog = button.closest('dialog')
+    const lecture = nextLecture(dialog)
+    if (lecture) playLecture(dialog, lecture)
+    else updateNextLecture(dialog)
   } else if (button.dataset.markWatched && state.session?.user?.role === 'student') {
     markLectureWatched(button)
   } else if (state.session?.user?.role === 'admin' && button.matches('[data-retry-handout], [data-delete-handout]')) {
@@ -1773,6 +1878,7 @@ async function refreshSession() {
     if (!library) return
     const restoreFocus = library.contains(document.activeElement)
     if (player.open && !lectures.some(lecture => String(lecture.id) === player.dataset.lectureId)) player.close()
+    updateNextLecture(player)
     library.innerHTML = studentLibraryContents(current.user)
     if (restoreFocus || (!player.open && document.activeElement === document.body)) main.focus({ preventScroll: true })
   } catch (error) {
