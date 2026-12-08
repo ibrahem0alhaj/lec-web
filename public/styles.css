@@ -257,13 +257,43 @@ textarea { resize: vertical; min-height: 96px; }
 .student-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); gap: 0 10px; }
 .student-credentials { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; margin-block-end: 18px; padding: 14px; }
 .student-credentials h3 { margin-block-start: 0; }
-.owner-overview { display: grid; gap: 28px; }
+.owner-overview { display: grid; gap: clamp(14px, 2vw, 22px); }
 .owner-section-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .owner-section-heading h2 { margin: 0; }
 .owner-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 12px; margin: 0; }
 .owner-metrics > div { display: flex; flex-direction: column-reverse; gap: 3px; justify-content: start; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--white); }
+.owner-highlights .owner-metrics > div { padding: clamp(12px, 2vw, 20px); border-block-start: 3px solid var(--gold); box-shadow: var(--surface-shadow); }
 .owner-metrics dt { color: var(--muted); font-size: .85rem; }
 .owner-metrics dd { margin: 0; color: var(--burgundy); font-size: clamp(1.4rem, 3vw, 1.8rem); line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+.owner-panel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: clamp(14px, 2vw, 22px); }
+.owner-panel { min-width: 0; }
+.owner-panel h2 { font-size: clamp(1.22rem, 2vw, 1.55rem); }
+.owner-panel h2 small, .request-chart small { font-size: .8rem; font-weight: 400; color: var(--muted); margin-inline-start: 4px; }
+.owner-details { display: grid; margin: 0; }
+.owner-details > div { display: flex; align-items: baseline; justify-content: space-between; gap: .35rem .75rem; padding-block: 7px; border-block-end: 1px solid var(--line); }
+.owner-details dt { min-width: 0; font-size: .875rem; overflow-wrap: anywhere; }
+.owner-details dd { margin: 0; font-weight: 700; color: var(--burgundy-dark); text-align: end; }
+.owner-detail-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); column-gap: 24px; }
+.owner-note { margin: 14px 0 0; font-size: .85rem; color: var(--muted); }
+.storage-capacity { display: grid; gap: 6px; padding: 12px; border-radius: 12px; background: var(--paper); color: var(--burgundy-dark); }
+.storage-capacity div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.storage-capacity meter { width: 100%; height: 14px; accent-color: var(--burgundy); }
+.storage-capacity meter::-webkit-meter-bar { background: var(--soft); border: 0; border-radius: 12px; }
+.storage-capacity meter::-webkit-meter-optimum-value { background: var(--burgundy); border-radius: 12px; }
+.storage-capacity meter::-moz-meter-bar { background: var(--burgundy); border-radius: 12px; }
+.request-chart { margin: 0; border-radius: 12px; padding: 12px; background: var(--paper); }
+.request-chart figcaption { font-size: .92rem; font-weight: 700; }
+.request-chart ol { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: clamp(3px, .9vw, 10px); padding: 0; margin: 10px 0 0; list-style: none; }
+.request-chart li { display: grid; grid-template-rows: 76px auto; gap: 4px; font-size: .74rem; text-align: center; color: var(--muted); }
+.request-bar { position: relative; background: var(--soft); border-radius: 5px; overflow: hidden; }
+.request-bar::after { position: absolute; inset: auto 0 0; height: var(--fill); background: var(--burgundy); border-radius: 5px; content: ''; }
+.owner-periods { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr)); gap: 16px; margin-block-start: 18px; }
+.owner-periods h3 { margin: 0 0 6px; color: var(--burgundy-dark); font-size: 1rem; }
+.owner-table { max-width: 100%; overflow: auto; }
+.owner-table table { width: 100%; border-collapse: collapse; text-align: start; font-size: .9rem; }
+.owner-table th, .owner-table td { text-align: start; padding: 8px; border-block-end: 1px solid var(--line); }
+.owner-table thead { background: var(--soft); color: var(--burgundy-dark); }
+.owner-table tbody th { overflow-wrap: anywhere; }
 .device-alerts { margin-block-end: 24px; border-inline-start: 3px solid var(--gold); }
 .tabs { display: grid; gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--white); }
 .tabs button { min-height: 44px; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: .9375rem; font-weight: 700; text-align: start; }

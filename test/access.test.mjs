@@ -141,6 +141,15 @@ test('site routes, account controls and video access enforce their contracts', a
   assert.equal((await get(ownerPath)).headers.get('x-robots-tag'), 'noindex, nofollow');
   assert.equal((await get('/api/owner/overview')).status, 401);
   assert.equal((await get('/api/owner/overview', { headers: instructor })).status, 403);
+  assert.equal((await get('/api/owner/instructors')).status, 401);
+  assert.equal((await get('/api/owner/instructors', { headers: instructor })).status, 403);
+  assert.deepEqual(await (await get('/api/session')).json(), { user: null, csrfToken: null });
+  for (const privatePath of ['/.env', '/lec-web.sqlite', '/server.mjs', '/site-metrics.mjs', '/data/lec-web.sqlite']) {
+    assert.equal((await get(privatePath)).status, 404, privatePath);
+  }
+  for (const privatePath of ['/api/students', '/api/device-alerts', '/api/subjects', '/api/lectures']) {
+    assert.equal((await get(privatePath)).status, 401, privatePath);
+  }
   assert.equal((await ownerLogin(ownerPath + '/login', adminUsername, adminPassword)).status, 401);
   assert.equal((await ownerLogin('/api/login', 'site-owner', ownerPassword)).status, 401);
   const ownerResponse = await ownerLogin(ownerPath + '/login', 'site-owner', ownerPassword, true);
@@ -163,11 +172,22 @@ test('site routes, account controls and video access enforce their contracts', a
   assert.equal((await ownerLogin('/api/login', 'helper', helperPassword)).status, 403);
   assert.equal((await editInstructor('DELETE', { username: 'site-owner' })).status, 404);
   assert.equal((await editInstructor('DELETE', { username: 'helper' })).status, 204);
-  const overview = await (await get('/api/owner/overview', { headers: owner })).json();
+  const ownerOverview = async () => {
+    const response = await get('/api/owner/overview', { headers: owner });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    return response.json();
+  };
+  const overview = await ownerOverview();
   assert.equal(overview.instructors, 1);
   assert.equal(overview.students, 0);
   assert.ok(overview.diskTotalBytes > 0);
   assert.ok(overview.databaseBytes > 0);
+  assert.ok(overview.diskUsedBytes >= 0);
+  assert.equal(overview.traffic.buckets.length, 12);
+  assert.ok(overview.traffic.hours24.requests > 0);
+  assert.ok(overview.traffic.hours24.averageStartMs >= 0);
+  assert.ok(overview.traffic.hours24.clientErrors > 0);
   const prices = { firstMidterm: '75', secondMidterm: '90.25', final: '125.50' };
   const createSubject = async (name) => {
     const response = await get('/api/subjects', {
@@ -441,4 +461,63 @@ test('site routes, account controls and video access enforce their contracts', a
   });
   assert.ok(revoke.ok);
   assert.ok([401, 403].includes((await get(media, { headers: rotatedSession })).status));
+
+  await t.test('owner analytics count media bytes and deleting a student removes their access', async () => {
+    const created = await get('/api/students', {
+      method: 'POST', headers: { ...instructor, ...json },
+      body: JSON.stringify({ name: 'حساب لاختبار الحذف', subjectIds: [mathematics.id] }),
+    });
+    assert.equal(created.status, 201);
+    const { credentials: account } = await created.json();
+    const session = await login(account.username, account.password, 'student');
+
+    const handout = media.replace(/video$/, 'handouts/' + randomUUID());
+    const notes = 'ملخص تجريبي';
+    const upload = await get(handout + '?' + new URLSearchParams({ name: 'ملخص تجريبي.txt' }), {
+      method: 'PUT', headers: { ...instructor, 'Content-Type': 'application/octet-stream' }, body: notes,
+    });
+    assert.equal(upload.status, 201);
+    const before = await ownerOverview();
+    const stream = await get(media, { headers: { ...session, Range: 'bytes=4-7' } });
+    assert.equal(stream.status, 206);
+    assert.equal((await stream.arrayBuffer()).byteLength, 4);
+    const file = await get(handout, { headers: session });
+    assert.equal(file.status, 200);
+    assert.equal(await file.text(), notes);
+    const after = await ownerOverview();
+    assert.equal(after.traffic.hours24.videoBytes - before.traffic.hours24.videoBytes, 4);
+    assert.equal(after.traffic.hours24.handoutBytes - before.traffic.hours24.handoutBytes, Buffer.byteLength(notes));
+    assert.equal(after.traffic.hours24.videoResponses - before.traffic.hours24.videoResponses, 1);
+    assert.ok(after.traffic.days30.requests >= after.traffic.days7.requests);
+    assert.ok(after.subjectUsage.find(subject => subject.name === mathematics.name).handoutBytes >= Buffer.byteLength(notes));
+    assert.ok(!JSON.stringify(after).includes(account.password));
+    const removeStudent = (username, headers = {}) => get('/api/students', {
+      method: 'DELETE', headers: { ...json, ...headers }, body: JSON.stringify({ username }),
+    });
+    assert.equal((await removeStudent(account.username)).status, 401);
+    assert.equal((await removeStudent(account.username, session)).status, 403);
+    assert.equal((await removeStudent(account.username, { Cookie: instructor.Cookie })).status, 403);
+    assert.equal((await removeStudent(adminUsername, instructor)).status, 404);
+    assert.equal((await removeStudent(account.username, instructor)).status, 204);
+    assert.equal((await removeStudent(account.username, instructor)).status, 404);
+    assert.equal((await removeStudent(studentId, instructor)).status, 204);
+    assert.deepEqual(await (await get('/api/session', { headers: session })).json(), { user: null, csrfToken: null });
+    assert.equal((await get(media, { headers: session })).status, 401);
+    assert.equal((await get(handout, { headers: session })).status, 401);
+    assert.equal(await (await get(handout, { headers: instructor })).text(), notes);
+    assert.equal((await get('/api/login', {
+      method: 'POST', headers: json, body: JSON.stringify({ ...account, role: 'student' }),
+    })).status, 401);
+    assert.equal((await ownerOverview()).students, 0);
+    const auditDb = new DatabaseSync(join(mediaDirectory, 'lec-web.sqlite'), { readOnly: true });
+    try {
+      for (const table of ['student_devices', 'student_subjects']) {
+        assert.equal(auditDb.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, 0);
+      }
+      assert.deepEqual(auditDb.prepare('PRAGMA foreign_key_check').all(), []);
+      assert.ok(auditDb.prepare('SELECT SUM(videoBytes) AS total FROM site_metrics_hourly').get().total >= 4);
+    } finally {
+      auditDb.close();
+    }
+  });
 });

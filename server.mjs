@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { dailyArtworkPath, dailyArtworkPaths } from './daily-artwork.mjs';
+import { createSiteMetrics } from './site-metrics.mjs';
 
 const host = process.env.HOST || '0.0.0.0';
 const port = Number(process.env.PORT || 3000);
@@ -807,6 +808,18 @@ async function revokeStudent(req, res) {
   json(res, 200, { student: publicStudent(student) });
 }
 
+async function deleteStudent(req, res) {
+  const body = await readJson(req);
+  requireUser(getSession(req), 'admin');
+  const { email, username } = findStudent(body.username);
+  // SQLite cascades the deletion to sessions, browser links, and subject assignments.
+  db.prepare("DELETE FROM users WHERE email = ? AND role = 'student'").run(email);
+  stopStreams(stream => stream.email === email);
+  loginAttempts.delete('username:' + username);
+  loginAttempts.delete('username:' + username + ':registered');
+  res.writeHead(204).end();
+}
+
 const listHandouts = db.prepare('SELECT id, name, size FROM handouts WHERE lecture_id = ? ORDER BY rowid');
 const findHandout = db.prepare('SELECT id, name, size FROM handouts WHERE lecture_id = ? AND id = ?');
 const handoutPath = id => resolve(mediaDir, 'handout-' + id);
@@ -1127,29 +1140,60 @@ const cacheableAssets = new Set([
   ...dailyArtworkPaths,
 ]);
 
+async function databaseFileBytes(path) {
+  try {
+    return (await stat(path)).size;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return 0;
+  }
+}
+
 async function ownerOverview(req, res) {
-  const disk = await statfs(mediaDir);
+  const [disk, ...databaseFiles] = await Promise.all([
+    statfs(mediaDir),
+    ...['', '-wal', '-shm'].map(suffix => databaseFileBytes(resolve(dataDir, 'lec-web.sqlite' + suffix))),
+  ]);
   requireOwner(getSession(req));
   const totals = db.prepare(`
     SELECT
       (SELECT COUNT(*) FROM users WHERE role = 'student') AS students,
       (SELECT COUNT(*) FROM users WHERE role = 'student' AND active = 1) AS activeStudents,
       (SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_owner = 0) AS instructors,
+      (SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_owner = 0 AND active = 1) AS activeInstructors,
+      (SELECT COUNT(*) FROM sessions JOIN users USING(email) WHERE sessions.expires_at > ? AND users.active = 1 AND users.role = 'student') AS signedInStudents,
+      (SELECT COUNT(*) FROM student_devices) AS linkedBrowsers,
       (SELECT COUNT(*) FROM subjects WHERE active = 1) AS visibleSubjects,
       (SELECT COUNT(*) FROM subjects) AS subjects,
       (SELECT COUNT(*) FROM subject_prices) AS pricedSubjects,
       (SELECT COUNT(*) FROM student_subjects) AS assignments,
       (SELECT COUNT(*) FROM lectures) AS lectures,
       (SELECT COALESCE(SUM(size), 0) FROM lectures) AS videoBytes,
+      (SELECT COALESCE(SUM(duration_minutes), 0) FROM lectures) AS lectureMinutes,
+      (SELECT COUNT(*) FROM handouts) AS handouts,
+      (SELECT COALESCE(SUM(size), 0) FROM handouts) AS handoutBytes,
+      (SELECT COUNT(*) FROM lecture_posters) AS posters,
+      (SELECT COALESCE(SUM(length(jpeg)), 0) FROM lecture_posters) AS posterBytes,
       (SELECT COUNT(*) FROM student_devices WHERE blocked_attempts >= ?) AS flaggedStudents
-  `).get(deviceAlertThreshold);
-  const { page_count } = db.prepare('PRAGMA page_count').get();
-  const { page_size } = db.prepare('PRAGMA page_size').get();
+  `).get(Date.now(), deviceAlertThreshold);
+  const subjectUsage = db.prepare(`
+    WITH files AS (SELECT lecture_id, COUNT(*) AS handouts, SUM(size) AS bytes FROM handouts GROUP BY lecture_id)
+    SELECT s.name, COUNT(l.id) AS lectures, COALESCE(SUM(l.size), 0) AS videoBytes,
+      COALESCE(SUM(files.handouts), 0) AS handouts, COALESCE(SUM(files.bytes), 0) AS handoutBytes
+    FROM subjects s
+    LEFT JOIN lectures l ON l.subject_id = s.id
+    LEFT JOIN files ON files.lecture_id = l.id
+    GROUP BY s.id ORDER BY videoBytes + handoutBytes DESC, s.name, s.id
+  `).all();
   return json(res, 200, {
     ...totals,
-    databaseBytes: page_count * page_size,
+    databaseBytes: databaseFiles.reduce((total, size) => total + size, 0),
     diskTotalBytes: disk.blocks * disk.bsize,
+    diskUsedBytes: (disk.blocks - disk.bfree) * disk.bsize,
     diskAvailableBytes: disk.bavail * disk.bsize,
+    activeStreams: liveStreams.size,
+    subjectUsage,
+    traffic: siteMetrics.snapshot(),
   });
 }
 
@@ -1365,6 +1409,7 @@ async function route(req, res) {
     if (method === 'POST') return createStudent(req, res);
     if (method === 'PUT') return saveStudentSubscriptions(req, res);
     if (method === 'PATCH') return revokeStudent(req, res);
+    if (method === 'DELETE') return deleteStudent(req, res);
   }
   if (pathname === '/api/lectures') {
     requireUser(session);
@@ -1454,7 +1499,9 @@ async function route(req, res) {
   throw new HttpError(404, 'NOT_FOUND', 'مسار الطلب غير موجود.');
 }
 
+const siteMetrics = createSiteMetrics(db);
 const server = createServer({ maxHeaderSize: 64 * 1024, requestTimeout: 30 * 60_000 }, async (req, res) => {
+  siteMetrics.observe(req, res);
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -1487,6 +1534,11 @@ const server = createServer({ maxHeaderSize: 64 * 1024, requestTimeout: 30 * 60_
       json(res, 500, { error: 'حدث خطأ غير متوقع في الخادم.', code: 'INTERNAL_ERROR' });
     }
   }
+});
+
+process.once('SIGTERM', () => {
+  siteMetrics.flush();
+  process.exit(0);
 });
 
 server.listen(port, host, () => {

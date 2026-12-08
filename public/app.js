@@ -20,6 +20,23 @@ const translations = {
   pricedSubjects: 'مواد بأسعار منشورة أو محفوظة', assignments: 'اشتراكات المواد',
   flaggedStudents: 'طلاب لديهم تنبيهات', storage: 'التخزين', videoStorage: 'حجم المحاضرات',
   databaseStorage: 'حجم قاعدة البيانات', diskAvailable: 'المساحة المتاحة', diskTotal: 'سعة القرص',
+  diskUsed: 'المساحة المستخدمة', diskUsedPercent: '{percent} من القرص مستخدم',
+  ownerTraffic: 'حركة الموقع', ownerSpeed: 'سرعة الاستجابة', ownerContent: 'المحتوى حسب المادة',
+  ownerAccounts: 'الحسابات والاشتراكات', ownerSummary: 'ملخّص الموقع',
+  requests24: 'الطلبات في آخر ٢٤ ساعة', timeRiyadh: 'الوقت بتوقيت الرياض',
+  last24: 'آخر ٢٤ ساعة', last7: 'آخر ٧ أيام', last30: 'آخر ٣٠ يومًا',
+  requestCount: 'الطلبات', sentBytes: 'البيانات المُرسلة', sentVideo: 'بيانات الفيديو', sentHandouts: 'بيانات المرفقات',
+  videoResponses: 'استجابات الفيديو', handoutResponses: 'استجابات المرفقات', activeStreams: 'عمليات بث جارية',
+  trafficScope: 'تُجمّع القياسات بالساعة وتشمل البيانات التي أرسلها التطبيق في الردود المكتملة.',
+  analyticsSince: 'تتوفر البيانات من {date}.',
+  speedScope: 'من وصول الطلب إلى التطبيق حتى بدء الرد. الحدّ المئيني تقريبي، وقياس المتصفح يظهر منفصلًا.',
+  averageStart: 'متوسط بدء الاستجابة', p95Start: 'زمن بدء ٩٥٪ من الردود',
+  currentBrowser: 'آخر زمن للرد إلى متصفحك', milliseconds: '{value} مللي ثانية', moreThan: 'أكثر من {value}',
+  clientErrors: 'ردود 4xx', serverErrors: 'ردود 5xx', abortedRequests: 'اتصالات انقطعت قبل اكتمال الرد',
+  inactiveStudents: 'الطلاب غير النشطين', signedInStudents: 'طلاب لديهم جلسات سارية', linkedBrowsers: 'المتصفحات المرتبطة',
+  activeInstructors: 'المُدرّسون النشطون', lectureMinutes: 'مدة المحاضرات المُسجّلة (بالدقائق)',
+  handoutCount: 'المرفقات', handoutStorage: 'حجم المرفقات', posterCount: 'صور المعاينة', posterStorage: 'صور المعاينة ضمن قاعدة البيانات',
+  contentBytes: 'حجم الفيديو والمرفقات',
   refreshOverview: 'تحديث البيانات',
   addInstructor: 'إضافة مُدرّس', instructorName: 'اسم المُدرّس', instructorAdded: 'تمت إضافة حساب المُدرّس.',
   instructorPasswordHint: '١٢ حرفًا على الأقل.', instructorPasswordSaved: 'تم تغيير كلمة المرور وتسجيل خروج المُدرّس.',
@@ -66,8 +83,9 @@ const translations = {
   approveButton: 'حفظ الاشتراك', saving: 'جارٍ الحفظ…', approved: 'تم حفظ اشتراك الطالب.',
   studentAccounts: 'حسابات الطلاب', noStudents: 'لم تُضف أي حسابات طلاب بعد.',
   edit: 'تعديل', editStudent: 'تعديل اشتراك الطالب', newPassword: 'كلمة مرور جديدة',
-  cancel: 'إلغاء', revoke: 'إيقاف', revokeConfirm: 'هل تريد إيقاف اشتراك {username}؟',
-  revoked: 'تم إيقاف اشتراك الطالب.', active: 'نشط', inactive: 'غير نشط',
+  cancel: 'إلغاء', deleteStudent: 'حذف الطالب',
+  deleteStudentConfirm: 'هل تريد حذف حساب «{name}» نهائيًا؟ ستُزال اشتراكاته وسيُسجّل خروجه فورًا.',
+  studentDeleted: 'تم حذف حساب الطالب.', active: 'نشط', inactive: 'غير نشط',
   close: 'إغلاق', play: 'تشغيل {title}', preview: 'تشغيل', remove: 'حذف',
   removeConfirm: 'هل تريد حذف محاضرة «{title}» نهائيًا؟', removed: 'تم حذف المحاضرة.',
   length: '{count} دقيقة', loading: 'جارٍ التحميل…', retry: 'حاول مجددًا',
@@ -463,7 +481,7 @@ function studentResults(students = filteredStudents()) {
         <button type="button" class="text-button" data-edit="${escapeHTML(student.username)}" aria-label="${actionLabel('edit', student.name)}">${word('edit')}</button>
         <button type="button" class="text-button" data-change-password="${escapeHTML(student.username)}" aria-label="${actionLabel('changePassword', student.name)}">${word('changePassword')}</button>
         ${student.device ? `<button type="button" class="text-button" data-reset-device="${escapeHTML(student.username)}" aria-label="${actionLabel('resetDevice', student.name)}">${word('resetDevice')}</button>` : ''}
-        ${student.active ? `<button type="button" class="text-button danger" data-revoke="${escapeHTML(student.username)}" aria-label="${actionLabel('revoke', student.name)}">${word('revoke')}</button>` : ''}
+        <button type="button" class="text-button danger" data-delete-student="${escapeHTML(student.username)}" aria-label="${actionLabel('deleteStudent', student.name)}">${word('deleteStudent')}</button>
       </div>
     </li>`).join('')}</ul>`
 }
@@ -636,36 +654,110 @@ function formatBytes(size) {
 }
 
 const decimalNumber = new Intl.NumberFormat('ar-SA', { maximumFractionDigits: 1 })
+const percentNumber = new Intl.NumberFormat('ar-SA', { style: 'percent' })
+const chartHour = new Intl.DateTimeFormat('ar-SA-u-ca-gregory', {
+  timeZone: 'Asia/Riyadh', hour: '2-digit', hourCycle: 'h23'
+})
+
+function ownerMetrics(values, className = 'owner-metrics') {
+  return `<dl class="${className}">${values.map(([key, value]) =>
+    `<div><dt>${word(key)}</dt><dd>${escapeHTML(value)}</dd></div>`).join('')}</dl>`
+}
+
+function ownerTraffic(traffic) {
+  const mostRequests = Math.max(1, ...traffic.buckets.map(bucket => bucket.requests))
+  const periods = [['last24', traffic.hours24], ['last7', traffic.days7], ['last30', traffic.days30]]
+  return `
+    <section class="panel owner-panel" aria-labelledby="owner-traffic-title">
+      <h2 id="owner-traffic-title">${word('ownerTraffic')}</h2>
+      <figure class="request-chart">
+        <figcaption>${word('requests24')} <small>${word('timeRiyadh')}</small></figcaption>
+        <ol>${traffic.buckets.map(bucket => {
+          const time = chartHour.format(bucket.from)
+          const tip = deviceDate.format(bucket.from) + ' · ' + t('requestCount') + ' ' + arabicNumber.format(bucket.requests)
+          return `<li title="${escapeHTML(tip)}"><span class="request-bar" aria-hidden="true" style="--fill:${100 * bucket.requests / mostRequests}%"></span>
+            <span class="sr-only">${escapeHTML(tip)}</span><span aria-hidden="true">${escapeHTML(time)}</span></li>`
+        }).join('')}</ol>
+      </figure>
+      <div class="owner-periods">${periods.map(([key, data]) => `<section>
+        <h3>${word(key)}</h3>
+        ${ownerMetrics([
+          ['requestCount', arabicNumber.format(data.requests)], ['sentBytes', formatBytes(data.bytesSent)],
+          ['sentVideo', formatBytes(data.videoBytes)], ['sentHandouts', formatBytes(data.handoutBytes)],
+          ['videoResponses', arabicNumber.format(data.videoResponses)], ['handoutResponses', arabicNumber.format(data.handoutResponses)]
+        ], 'owner-details')}
+      </section>`).join('')}</div>
+      <p class="owner-note">${word('trafficScope')}${traffic.observedSince === null ? '' : ' ' + word('analyticsSince', { date: deviceDate.format(traffic.observedSince) })}</p>
+    </section>`
+}
 
 function ownerOverview() {
   const overview = state.overview
+  const recent = overview.traffic.hours24
+  const diskUsed = overview.diskTotalBytes ? overview.diskUsedBytes / overview.diskTotalBytes : 0
+  const count = value => arabicNumber.format(value)
+  const time = value => value === null ? '—' : t('milliseconds', { value: count(value) })
   const counts = [
     ['totalStudents', overview.students], ['activeStudents', overview.activeStudents],
+    ['inactiveStudents', overview.students - overview.activeStudents],
+    ['signedInStudents', overview.signedInStudents], ['linkedBrowsers', overview.linkedBrowsers],
     ['instructors', overview.instructors], ['lectures', overview.lectures],
+    ['activeInstructors', overview.activeInstructors], ['lectureMinutes', overview.lectureMinutes],
     ['subjects', overview.subjects], ['visibleSubjects', overview.visibleSubjects],
     ['pricedSubjects', overview.pricedSubjects], ['assignments', overview.assignments],
-    ['flaggedStudents', overview.flaggedStudents]
+    ['flaggedStudents', overview.flaggedStudents], ['handoutCount', overview.handouts], ['posterCount', overview.posters]
   ]
   const storage = [
-    ['videoStorage', overview.videoBytes], ['databaseStorage', overview.databaseBytes],
-    ['diskAvailable', overview.diskAvailableBytes], ['diskTotal', overview.diskTotalBytes]
+    ['diskUsed', overview.diskUsedBytes], ['diskAvailable', overview.diskAvailableBytes],
+    ['videoStorage', overview.videoBytes], ['handoutStorage', overview.handoutBytes],
+    ['databaseStorage', overview.databaseBytes], ['posterStorage', overview.posterBytes]
   ]
   return `
     <div class="owner-overview">
-      <section aria-labelledby="owner-overview-title">
+      <section aria-labelledby="owner-overview-title" class="owner-highlights">
         <div class="owner-section-heading">
-          <h2 id="owner-overview-title">${word('overview')}</h2>
+          <h2 id="owner-overview-title">${word('ownerSummary')}</h2>
           <button type="button" class="secondary" id="refresh-overview">${word('refreshOverview')}</button>
         </div>
-        <dl class="owner-metrics">${counts.map(([key, value]) => `
-          <div><dt>${word(key)}</dt><dd>${arabicNumber.format(value)}</dd></div>
-        `).join('')}</dl>
+        ${ownerMetrics([
+          ['totalStudents', count(overview.students)], ['lectures', count(overview.lectures)],
+          ['diskAvailable', formatBytes(overview.diskAvailableBytes)], ['requests24', count(recent.requests)]
+        ])}
       </section>
-      <section aria-labelledby="owner-storage-title">
-        <h2 id="owner-storage-title">${word('storage')}</h2>
-        <dl class="owner-metrics">${storage.map(([key, value]) => `
-          <div><dt>${word(key)}</dt><dd>${escapeHTML(formatBytes(value))}</dd></div>
-        `).join('')}</dl>
+      <div class="owner-panel-grid">
+        <section class="panel owner-panel" aria-labelledby="owner-storage-title">
+          <h2 id="owner-storage-title">${word('storage')}</h2>
+          <div class="storage-capacity">
+            <div><span>${word('diskTotal')}</span><strong>${escapeHTML(formatBytes(overview.diskTotalBytes))}</strong></div>
+            <meter aria-label="${word('diskUsed')}" min="0" max="1" value="${Math.min(1, Math.max(0, diskUsed))}"></meter>
+            <small>${word('diskUsedPercent', { percent: percentNumber.format(diskUsed) })}</small>
+          </div>
+          ${ownerMetrics(storage.map(([key, value]) => [key, formatBytes(value)]), 'owner-details')}
+        </section>
+        <section class="panel owner-panel" aria-labelledby="owner-speed-title">
+          <h2 id="owner-speed-title">${word('ownerSpeed')} <small>${word('last24')}</small></h2>
+          ${ownerMetrics([
+            ['averageStart', time(recent.averageStartMs)],
+            ['p95Start', recent.p95OverMs ? t('moreThan', { value: time(recent.p95OverMs) }) : time(recent.p95StartMs)],
+            ['currentBrowser', time(overview.browserLatencyMs)], ['activeStreams', count(overview.activeStreams)],
+            ['clientErrors', count(recent.clientErrors)], ['serverErrors', count(recent.serverErrors)],
+            ['abortedRequests', count(recent.aborted)]
+          ], 'owner-details')}
+          <p class="owner-note">${word('speedScope')}</p>
+        </section>
+      </div>
+      ${ownerTraffic(overview.traffic)}
+      <section class="panel owner-panel" aria-labelledby="owner-accounts-title">
+        <h2 id="owner-accounts-title">${word('ownerAccounts')}</h2>
+        ${ownerMetrics(counts.map(([key, value]) => [key, count(value)]), 'owner-details owner-detail-grid')}
+      </section>
+      <section class="panel owner-panel" aria-labelledby="owner-content-title">
+        <h2 id="owner-content-title">${word('ownerContent')}</h2>
+        ${overview.subjectUsage.length ? `<div class="owner-table" tabindex="0" role="region" aria-labelledby="owner-content-title"><table>
+          <thead><tr><th scope="col">${word('subject')}</th><th scope="col">${word('lectures')}</th><th scope="col">${word('handoutCount')}</th><th scope="col">${word('contentBytes')}</th></tr></thead>
+          <tbody>${overview.subjectUsage.map(subject => `<tr><th scope="row"><bdi>${escapeHTML(subject.name)}</bdi></th>
+            <td>${count(subject.lectures)}</td><td>${count(subject.handouts)}</td><td>${escapeHTML(formatBytes(subject.videoBytes + subject.handoutBytes))}</td></tr>`).join('')}</tbody>
+        </table></div>` : `<p class="empty">${word('noPublishedSubjects')}</p>`}
       </section>
     </div>`
 }
@@ -787,8 +879,10 @@ async function loadData({ alerts = false } = {}) {
     lectures: '/api/lectures', students: '/api/students',
     overview: '/api/owner/overview', instructors: '/api/owner/instructors'
   }
+  const started = performance.now()
+  const panelRequest = tabPaths[tab] && request(tabPaths[tab])
   const [panel, subjects, deviceAlerts] = await Promise.all([
-    tabPaths[tab] && request(tabPaths[tab]),
+    tab === 'overview' ? panelRequest.then(data => ({ ...data, browserLatencyMs: Math.round(performance.now() - started) })) : panelRequest,
     ['lectures', 'subjects', 'students'].includes(tab) && request('/api/subjects'),
     alerts && request('/api/device-alerts')
   ])
@@ -1274,7 +1368,7 @@ async function ownerAction(button) {
 }
 
 async function adminAction(button) {
-  const { tab, edit, revoke, remove, subjectAvailability, deleteSubject, resetDevice, changePassword, editPrices } = button.dataset
+  const { tab, edit, deleteStudent, remove, subjectAvailability, deleteSubject, resetDevice, changePassword, editPrices } = button.dataset
   const notice = document.querySelector('#admin-notice')
   const editing = state.editing
   const passwordStudent = state.passwordStudent
@@ -1318,12 +1412,16 @@ async function adminAction(button) {
       state.deviceAlerts = state.deviceAlerts.filter(alert => alert.username !== resetDevice)
       state.editing = null
       state.notice = 'deviceReset'
-    } else if (revoke) {
-      if (!window.confirm(t('revokeConfirm', { username: revoke }))) return
-      const { student } = await request('/api/students', { method: 'PATCH', data: { username: revoke, active: false } })
-      state.students = state.students.map(item => item.username === student.username ? student : item)
-      state.editing = null
-      state.notice = 'revoked'
+    } else if (deleteStudent) {
+      const student = state.students.find(item => item.username === deleteStudent)
+      if (!student || !window.confirm(t('deleteStudentConfirm', { name: student.name }))) return
+      await request('/api/students', { method: 'DELETE', data: { username: deleteStudent } })
+      state.students = state.students.filter(item => item.username !== deleteStudent)
+      state.deviceAlerts = state.deviceAlerts.filter(alert => alert.username !== deleteStudent)
+      if (state.editing?.username === deleteStudent) state.editing = null
+      if (state.passwordStudent?.username === deleteStudent) state.passwordStudent = null
+      if (state.newCredentials?.username === deleteStudent) state.newCredentials = null
+      state.notice = 'studentDeleted'
     } else if (deleteSubject) {
       const subject = state.subjects.find(subject => subject.id === Number(deleteSubject))
       if (!subject || !window.confirm(t('deleteSubjectConfirm', { name: subject.name }))) return
@@ -1356,9 +1454,9 @@ async function adminAction(button) {
       if (passwordStudent) focusRowAction('data-change-password', passwordStudent.username)
     }
     if (button.id === 'cancel-price-edit' && pricingSubject) focusRowAction('data-edit-prices', pricingSubject.id)
-    if (resetDevice || revoke) focusRowAction('data-edit', resetDevice || revoke)
+    if (resetDevice) focusRowAction('data-edit', resetDevice)
     if (subjectAvailability) focusRowAction('data-subject-availability', subjectAvailability)
-    if (deleteSubject || remove) main.focus()
+    if (deleteSubject || deleteStudent || remove) main.focus()
   } catch (error) {
     if (!sessionExpired(error)) setNotice(notice, errorText(error))
   } finally {
@@ -1456,7 +1554,7 @@ main.addEventListener('click', event => {
   } else if (ownerPath && state.session?.user?.owner &&
       button.matches('#refresh-overview, #cancel-instructor-edit, [data-instructor-edit], [data-instructor-toggle], [data-instructor-delete]')) {
     runAdminAction(ownerAction, button)
-  } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-revoke], [data-remove], [data-subject-availability], [data-delete-subject], [data-reset-device], [data-change-password], [data-edit-prices], #cancel-edit, #cancel-price-edit')) {
+  } else if (state.session?.user?.role === 'admin' && button.matches('[data-tab], [data-edit], [data-delete-student], [data-remove], [data-subject-availability], [data-delete-subject], [data-reset-device], [data-change-password], [data-edit-prices], #cancel-edit, #cancel-price-edit')) {
     runAdminAction(adminAction, button)
   }
 })
