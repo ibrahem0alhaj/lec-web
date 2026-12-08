@@ -116,7 +116,18 @@ db.exec(`
     subject_id INTEGER NOT NULL REFERENCES subjects(id),
     PRIMARY KEY (email, subject_id)
   );
+  CREATE TABLE IF NOT EXISTS lecture_progress (
+    email TEXT NOT NULL REFERENCES users(email) ON DELETE CASCADE,
+    lecture_id TEXT NOT NULL REFERENCES lectures(id) ON DELETE CASCADE,
+    position_seconds REAL NOT NULL CHECK (position_seconds >= 0),
+    duration_seconds REAL CHECK (duration_seconds > 0),
+    watched INTEGER NOT NULL CHECK (watched IN (0, 1)),
+    updated_at INTEGER NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    PRIMARY KEY (email, lecture_id)
+  );
 `);
+db.exec('CREATE INDEX IF NOT EXISTS lecture_progress_by_lecture ON lecture_progress(lecture_id)');
 if (!db.prepare('PRAGMA table_info(lectures)').all().some(column => column.name === 'subject_id')) {
   db.exec(`
     BEGIN IMMEDIATE;
@@ -437,7 +448,7 @@ function requireUser(session, role) {
     throw new HttpError(403, 'ACCESS_INACTIVE', 'حسابك غير نشط.');
   }
   if (role && session.role !== role) {
-    throw new HttpError(403, 'FORBIDDEN', 'هذا الإجراء مخصص للمُدرّس.');
+    throw new HttpError(403, 'FORBIDDEN', role === 'student' ? 'هذا الإجراء مخصص للطالب.' : 'هذا الإجراء مخصص للمُدرّس.');
   }
   return session;
 }
@@ -837,6 +848,70 @@ function publicLecture(row) {
     size: row.size,
     mimeType: row.mime_type,
   };
+}
+
+const findProgress = db.prepare('SELECT * FROM lecture_progress WHERE email = ? AND lecture_id = ?');
+const saveProgress = db.prepare(`
+  INSERT INTO lecture_progress (email, lecture_id, position_seconds, duration_seconds, watched, updated_at, revision)
+  VALUES (?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(email, lecture_id) DO UPDATE SET
+    position_seconds = excluded.position_seconds, duration_seconds = excluded.duration_seconds,
+    watched = excluded.watched, updated_at = excluded.updated_at, revision = excluded.revision
+  RETURNING *
+`);
+
+function publicProgress(row) {
+  return row?.revision ? {
+    positionSeconds: row.position_seconds,
+    durationSeconds: row.duration_seconds,
+    watched: Boolean(row.watched),
+    updatedAt: row.updated_at,
+    revision: row.revision,
+  } : null;
+}
+
+async function updateLectureProgress(req, res, id) {
+  const body = await readJson(req);
+  const { revision, positionSeconds, durationSeconds, ended, watched } = body;
+  const markerOnly = typeof watched === 'boolean';
+  const validPosition = Number.isFinite(positionSeconds) && positionSeconds >= 0 &&
+    Number.isFinite(durationSeconds) && durationSeconds > 0 && durationSeconds <= Number.MAX_SAFE_INTEGER &&
+    positionSeconds <= durationSeconds;
+  if (!Number.isSafeInteger(revision) || revision < 0 ||
+      (markerOnly ? positionSeconds !== undefined || durationSeconds !== undefined || ended !== undefined
+        : watched !== undefined || !validPosition || (ended !== undefined && typeof ended !== 'boolean'))) {
+    badInput('بيانات تقدّم المشاهدة غير صالحة.');
+  }
+  // Serialize revision checks with writes, including deployments sharing one SQLite volume.
+  db.exec('BEGIN IMMEDIATE');
+  let row;
+  let conflict;
+  try {
+    const session = requireUser(getSession(req), 'student');
+    requireCsrf(req, session);
+    authorizedLecture(session, id);
+    const current = findProgress.get(session.email, id);
+    conflict = (current?.revision ?? 0) !== revision;
+    if (conflict) {
+      row = current;
+    } else {
+      const duration = markerOnly ? current?.duration_seconds ?? null : durationSeconds;
+      const oldPosition = current?.position_seconds ?? 0;
+      const completed = markerOnly ? watched : Boolean(current?.watched ||
+        (ended && positionSeconds >= durationSeconds - Math.min(2, durationSeconds * .05)));
+      const position = markerOnly
+        ? (!watched && duration !== null && oldPosition >= duration - Math.min(2, duration * .05) ? 0 : oldPosition)
+        : positionSeconds;
+      row = saveProgress.get(session.email, id, position, duration, Number(completed), Date.now(), revision + 1);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  const progress = publicProgress(row);
+  if (conflict) return json(res, 409, { code: 'PROGRESS_CHANGED', progress });
+  return json(res, 200, { progress });
 }
 
 function lectureText(params, key, maxLength) {
@@ -1420,12 +1495,15 @@ async function route(req, res) {
           LEFT JOIN subjects s ON s.id = l.subject_id ORDER BY l.created_at DESC, l.id DESC
         `).all()
         : db.prepare(`
-          SELECT l.*, s.name AS subject_name FROM lectures l
+          SELECT l.*, s.name AS subject_name, p.position_seconds, p.duration_seconds, p.watched, p.updated_at, p.revision FROM lectures l
           JOIN subjects s ON s.id = l.subject_id AND s.active = 1
           JOIN student_subjects ss ON ss.subject_id = s.id AND ss.email = ?
+          LEFT JOIN lecture_progress p ON p.lecture_id = l.id AND p.email = ss.email
           ORDER BY l.created_at DESC, l.id DESC
         `).all(session.email);
-      return json(res, 200, { lectures: lectures.map(publicLecture) });
+      return json(res, 200, { lectures: lectures.map(row => session.role === 'student'
+        ? { ...publicLecture(row), progress: publicProgress(row) }
+        : publicLecture(row)) });
     }
     if (method === 'POST') {
       requireUser(session, 'admin');
@@ -1448,9 +1526,14 @@ async function route(req, res) {
       return res.writeHead(204).end();
     }
   }
-  const lectureMatch = /^\/api\/lectures\/([a-f0-9-]{36})(\/video|\/poster)?$/.exec(pathname);
+  const lectureMatch = /^\/api\/lectures\/([a-f0-9-]{36})(\/video|\/poster|\/progress)?$/.exec(pathname);
   if (lectureMatch) {
     const [, id, resource] = lectureMatch;
+    if (resource === '/progress' && method === 'PUT') {
+      requireUser(session, 'student');
+      requireCsrf(req, session);
+      return updateLectureProgress(req, res, id);
+    }
     if (resource === '/poster' && (method === 'GET' || method === 'HEAD')) {
       return servePoster(req, res, id, requireUser(session));
     }

@@ -173,6 +173,20 @@ textarea { resize: vertical; min-height: 96px; }
   background: linear-gradient(to left, var(--burgundy-dark) 18%, rgb(77 20 41 / 91%) 44%, rgb(77 20 41 / 22%)), url("/artwork/today.webp") left 44% / cover;
 }
 .student-greeting { margin: 0 0 5px; color: var(--soft); font-size: .98rem; overflow-wrap: anywhere; }
+.continue-card {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: 12px 24px; margin-block-end: 22px; padding: clamp(15px, 3vw, 24px);
+  border: 1px solid var(--line); border-inline-start: 4px solid var(--gold);
+  border-radius: var(--card-radius); background: var(--white); box-shadow: var(--surface-shadow);
+}
+.continue-card h2 { margin: 0 0 4px; color: var(--burgundy); font-size: .92rem; }
+.continue-title { margin: 0; font-size: clamp(1.05rem, 2.6vw, 1.35rem); font-weight: 700; text-align: start; overflow-wrap: anywhere; }
+.continue-position { margin: 3px 0 0; font-size: .86rem; color: var(--muted); }
+.lecture-progress-bar { width: 100%; height: .45rem; margin: 8px 0 0; accent-color: var(--burgundy); }
+.continue-card .lecture-progress-bar { max-width: 24rem; }
+.lecture-watch-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; margin-block-start: 5px; min-width: 0; }
+.lecture-watch-actions button { font-size: .82rem; text-align: start; }
+.lecture-watched { padding: 2px 8px; border-radius: 6px; background: var(--soft); color: var(--burgundy-dark); font-size: .8rem; font-weight: 700; }
 .library-layout:has(.library-nav) { display: grid; grid-template-columns: minmax(162px, .22fr) minmax(0, 1fr); gap: 22px; align-items: start; }
 .library-nav { border: 1px solid var(--line); border-radius: 16px; padding: 15px; background: var(--white); }
 .library-nav h2, .lecture-files h4 { margin: 0 0 8px; font-size: .9rem; color: var(--muted); }
@@ -368,6 +382,10 @@ dialog video { display: block; width: 100%; max-height: 64vh; max-height: 64dvh;
   .header-actions { gap: 9px; }
   .player-actions { max-width: 100%; }
   .lecture-files a { gap: 6px; }
+}
+@media (max-width: 460px) {
+  .continue-card { grid-template-columns: minmax(0, 1fr); }
+  .continue-card .primary { justify-self: start; }
 }
 .player-frame { position: relative; overflow: hidden; border-radius: 12px; background: var(--ink); }
 .watermark { position: absolute; inset: 14px 14px auto auto; padding: 2px 6px; border-radius: 3px; background: rgb(39 13 25 / 42%); color: #fff; font: 600 clamp(9px, 1.5vw, 13px)/1.55 var(--sans); overflow-wrap: anywhere; max-width: 85%; pointer-events: none; }

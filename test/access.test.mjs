@@ -261,6 +261,88 @@ test('site routes, account controls and video access enforce their contracts', a
   assert.ok(!Object.keys(lectures[0]).some(key => /(?:En|Ar)$/.test(key)));
   const media = '/api/lectures/' + lectures[0].id + '/video';
 
+  await t.test('lecture progress resumes privately and rejects stale or unauthorized changes', async () => {
+    const progressPath = media.replace(/video$/, 'progress');
+    const writeProgress = (data, headers, path = progressPath) => get(path, {
+      method: 'PUT', headers: { ...json, ...headers }, body: JSON.stringify(data),
+    });
+    const position = (revision, seconds, ended = false) => ({ revision, positionSeconds: seconds, durationSeconds: 60, ended });
+    const list = async headers => (await (await get('/api/lectures', { headers })).json()).lectures;
+    const readProgress = async headers => (await list(headers)).find(lecture => lecture.id === lectures[0].id)?.progress;
+    assert.equal(lectures[0].progress, null);
+    assert.equal((await writeProgress(position(0, 20))).status, 401);
+    assert.equal((await writeProgress(position(0, 20), instructor)).status, 403);
+    assert.equal((await writeProgress(position(0, 20), owner)).status, 403);
+    assert.equal((await writeProgress(position(0, 20), { Cookie: student.Cookie })).status, 403);
+    assert.equal((await writeProgress(position(0, 20), student, unassignedMedia.replace(/video$/, 'progress'))).status, 404);
+    assert.equal((await writeProgress(position(0, 61), student)).status, 400);
+    assert.equal((await writeProgress({ ...position(0, 20), watched: true }, student)).status, 400);
+
+    const first = await writeProgress(position(0, 20.5), student);
+    assert.equal(first.status, 200);
+    assert.match(first.headers.get('cache-control'), /no-store/);
+    const { progress } = await first.json();
+    assert.equal(progress.positionSeconds, 20.5);
+    assert.equal(progress.durationSeconds, 60);
+    assert.equal(progress.watched, false);
+    assert.equal(progress.revision, 1);
+    assert.deepEqual(await readProgress(student), progress);
+    assert.equal(await readProgress(instructor), undefined);
+
+    const stale = await writeProgress(position(0, 5), student);
+    assert.equal(stale.status, 409);
+    assert.deepEqual(await stale.json(), { code: 'PROGRESS_CHANGED', progress });
+    assert.equal((await get('/api/students', grant([]))).status, 200);
+    assert.equal((await writeProgress(position(1, 25), student)).status, 404);
+    assert.equal(await readProgress(student), undefined);
+    assert.equal((await get('/api/students', grant([mathematics.id]))).status, 200);
+    assert.deepEqual(await readProgress(student), progress);
+
+    const other = await get('/api/students', {
+      method: 'POST', headers: { ...instructor, ...json },
+      body: JSON.stringify({ name: 'طالب آخر لاختبار التقدّم', subjectIds: [mathematics.id] }),
+    });
+    assert.equal(other.status, 201);
+    const { credentials } = await other.json();
+    const otherSession = await login(credentials.username, credentials.password, 'student');
+    assert.equal(await readProgress(otherSession), null);
+    assert.equal((await writeProgress({ revision: 0, watched: true }, otherSession)).status, 200);
+    assert.equal((await readProgress(otherSession)).watched, true);
+    assert.equal((await readProgress(student)).watched, false);
+    assert.equal((await get('/api/students', {
+      method: 'DELETE', headers: { ...instructor, ...json }, body: JSON.stringify({ username: credentials.username }),
+    })).status, 204);
+
+    const marked = await writeProgress({ revision: 1, watched: true }, student);
+    assert.equal(marked.status, 200);
+    assert.equal((await marked.json()).progress.positionSeconds, 20.5);
+    const replay = await writeProgress(position(2, 24), student);
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json()).progress.watched, true);
+    const unmarked = await writeProgress({ revision: 3, watched: false }, student);
+    assert.equal(unmarked.status, 200);
+    assert.equal((await unmarked.json()).progress.positionSeconds, 24);
+    const early = await writeProgress(position(4, 40, true), student);
+    assert.equal((await early.json()).progress.watched, false);
+    const ended = await writeProgress(position(5, 60, true), student);
+    assert.equal((await ended.json()).progress.watched, true);
+    const reset = await writeProgress({ revision: 6, watched: false }, student);
+    const cleared = (await reset.json()).progress;
+    assert.equal(cleared.watched, false);
+    assert.equal(cleared.positionSeconds, 0);
+
+    const extra = await uploadLecture(mathematics.id);
+    const extraPath = '/api/lectures/' + extra.id;
+    assert.equal((await writeProgress(position(0, 30), student, extraPath + '/progress')).status, 200);
+    assert.equal((await get(extraPath, { method: 'DELETE', headers: instructor })).status, 204);
+    const db = new DatabaseSync(join(mediaDirectory, 'lec-web.sqlite'), { readOnly: true });
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM lecture_progress').get().count, 1);
+    } finally {
+      db.close();
+    }
+  });
+
   const legacyData = new DatabaseSync(join(mediaDirectory, 'lec-web.sqlite'));
   legacyData.prepare("UPDATE lectures SET title_en = ?, title_ar = '' WHERE id = ?")
     .run('Legacy title', lectures[0].id);
@@ -511,7 +593,7 @@ test('site routes, account controls and video access enforce their contracts', a
     assert.equal((await ownerOverview()).students, 0);
     const auditDb = new DatabaseSync(join(mediaDirectory, 'lec-web.sqlite'), { readOnly: true });
     try {
-      for (const table of ['student_devices', 'student_subjects']) {
+      for (const table of ['student_devices', 'student_subjects', 'lecture_progress']) {
         assert.equal(auditDb.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, 0);
       }
       assert.deepEqual(auditDb.prepare('PRAGMA foreign_key_check').all(), []);

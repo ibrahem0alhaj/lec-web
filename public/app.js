@@ -53,6 +53,11 @@ const translations = {
   signInLibraryDetail: 'شاهد المحاضرات المسجّلة وحمّل مرفقات المواد التي اشتركت فيها.',
   adminIntro: 'سجّل الدخول لرفع المحاضرات وإدارة اشتراكات المواد.',
   library: 'مكتبة المحاضرات', welcomeStudent: 'أهلًا، {name}',
+  continueWatching: 'متابعة المشاهدة', resumeLecture: 'استئناف المحاضرة', stoppedAt: 'توقّفت عند',
+  watchProgress: 'تقدّم المشاهدة', watchedLecture: 'تمت المشاهدة',
+  markWatched: 'وضع علامة تمت المشاهدة', unmarkWatched: 'إلغاء علامة المشاهدة',
+  watchedSaved: 'تم وضع علامة تمت المشاهدة.', watchedCleared: 'تم إلغاء علامة المشاهدة.',
+  progressChanged: 'تغيّر تقدّمك في نافذة أخرى. جرّب مجددًا.', progressSaveFailed: 'تعذّر حفظ موضع المشاهدة.',
   mySubjects: 'موادي', lectureCount: 'عدد المحاضرات: {count}',
   subjectEmpty: 'لم تُنشر محاضرات لهذه المادة بعد.', noSubscriptions: 'لم يُفعّل المُدرّس اشتراكك في أي مادة بعد.', noAssignedSubjects: 'لا توجد مواد معيّنة.',
   subjects: 'المواد', studentSubjects: 'المواد المشترك بها', selectSubject: 'اختر مادة',
@@ -174,17 +179,18 @@ function escapeHTML(value) {
 const word = (key, values) => escapeHTML(t(key, values))
 const actionLabel = (action, name) => word('actionFor', { action: t(action), name })
 
-async function request(path, { method = 'GET', data } = {}) {
+async function request(path, { method = 'GET', data, keepalive = false } = {}) {
   const headers = {}
   if (method !== 'GET' && state.session?.csrfToken) headers['X-CSRF-Token'] = state.session.csrfToken
   if (data) headers['Content-Type'] = 'application/json'
-  const response = await fetch(path, { method, headers, body: data ? JSON.stringify(data) : undefined })
+  const response = await fetch(path, { method, headers, keepalive, body: data ? JSON.stringify(data) : undefined })
   const result = response.status === 204 || !response.headers.get('Content-Type')?.includes('application/json')
     ? null : await response.json()
   if (!response.ok) {
     throw Object.assign(new Error(result?.error), {
       code: result?.code,
       status: response.status,
+      progress: result?.progress,
       attempts: result?.attempts,
       instructorNotified: result?.instructorNotified
     })
@@ -310,6 +316,51 @@ function lectureFiles(lecture) {
   </div>`
 }
 
+function resumePosition(progress) {
+  return progress && !progress.watched && progress.positionSeconds < progress.durationSeconds ? progress.positionSeconds : 0
+}
+
+function lectureProgressBar(progress) {
+  if (!progress?.durationSeconds || progress.positionSeconds <= 0 || progress.watched) return ''
+  return `<progress class="lecture-progress-bar" value="${progress.positionSeconds}" max="${progress.durationSeconds}" aria-label="${word('watchProgress')}"></progress>`
+}
+
+function lectureProgressControls(lecture) {
+  const watched = lecture.progress?.watched
+  const action = watched ? 'unmarkWatched' : 'markWatched'
+  return `${lectureProgressBar(lecture.progress)}
+    <div class="lecture-watch-actions">
+      ${watched ? `<span class="lecture-watched">${word('watchedLecture')}</span>` : ''}
+      <button class="text-button" type="button" data-mark-watched="${escapeHTML(lecture.id)}" aria-label="${actionLabel(action, lecture.title)}">${word(action)}</button>
+    </div>`
+}
+
+function playbackClock(seconds) {
+  const whole = Math.floor(seconds)
+  const parts = [Math.floor(whole / 60) % 60, whole % 60]
+  if (whole >= 3600) parts.unshift(Math.floor(whole / 3600))
+  return parts.map(value => playbackNumber.format(value)).join(':')
+}
+
+const playbackNumber = new Intl.NumberFormat('ar-SA', { useGrouping: false, minimumIntegerDigits: 2 })
+
+function continueWatchingCard() {
+  let recent
+  for (const lecture of state.lectures) {
+    if (resumePosition(lecture.progress) > 0 && (!recent || lecture.progress.updatedAt > recent.progress.updatedAt)) recent = lecture
+  }
+  if (!recent) return ''
+  return `<section class="continue-card" aria-labelledby="continue-heading">
+    <div class="continue-detail">
+      <h2 id="continue-heading">${word('continueWatching')}</h2>
+      <p class="continue-title" dir="auto">${escapeHTML(recent.title)}</p>
+      <p class="continue-position">${word('stoppedAt')} <bdi dir="ltr">${escapeHTML(playbackClock(recent.progress.positionSeconds))}</bdi></p>
+      ${lectureProgressBar(recent.progress)}
+    </div>
+    <button class="primary" type="button" data-play="${escapeHTML(recent.id)}" aria-label="${actionLabel('resumeLecture', recent.title)}">${word('resumeLecture')}</button>
+  </section>`
+}
+
 function lectureCards(lectures) {
   if (!lectures.length) return `<p class="empty subject-empty">${word('subjectEmpty')}</p>`
   return `<ul class="lecture-list">${lectures.map(lecture => `
@@ -322,6 +373,7 @@ function lectureCards(lectures) {
       <div class="lecture-body">
         <h3 dir="auto">${escapeHTML(lecture.title)}</h3>
         ${lecture.description ? `<p dir="auto">${escapeHTML(lecture.description)}</p>` : ''}
+        <div data-progress-card="${escapeHTML(lecture.id)}">${lectureProgressControls(lecture)}</div>
       </div>
       ${lectureFiles(lecture)}
     </li>
@@ -335,6 +387,8 @@ function studentLibraryContents(student) {
 
   return `
     ${subscriptions.length ? `
+        <p class="notice" id="progress-notice" role="status"></p>
+        <div id="continue-watching">${continueWatchingCard()}</div>
         <div class="library-layout">
           ${subscriptions.length > 1 ? `<nav class="library-nav" aria-labelledby="library-nav-heading">
             <h2 id="library-nav-heading">${word('mySubjects')}</h2>
@@ -370,6 +424,96 @@ function studentTemplate() {
       <div id="library-content">${studentLibraryContents(student)}</div>
       ${dialogTemplate()}
     </div>`
+}
+
+const progressWrites = new Map()
+let playerProgress = null
+
+function updateLibraryProgress(lecture, progress) {
+  lecture.progress = progress
+  const card = document.querySelector(`[data-progress-card="${CSS.escape(lecture.id)}"]`)
+  const focused = card?.contains(document.activeElement)
+  if (card) card.innerHTML = lectureProgressControls(lecture)
+  if (focused) card.querySelector('button').focus({ preventScroll: true })
+  const shelf = document.querySelector('#continue-watching')
+  if (shelf) {
+    const previousFocus = shelf.contains(document.activeElement)
+    shelf.innerHTML = continueWatchingCard()
+    if (previousFocus) (shelf.querySelector('button') || main).focus({ preventScroll: true })
+  }
+}
+
+function writeLectureProgress(id, data, keepalive = false) {
+  const csrf = state.session?.csrfToken
+  const previous = progressWrites.get(id)
+  const write = (previous?.catch(() => {}) ?? Promise.resolve()).then(async () => {
+    const lecture = state.lectures.find(item => item.id === id)
+    if (!lecture || !csrf || state.session?.csrfToken !== csrf) return
+    try {
+      const result = await request('/api/lectures/' + encodeURIComponent(id) + '/progress', {
+        method: 'PUT', data: { ...data, revision: lecture.progress?.revision ?? 0 }, keepalive
+      })
+      const current = state.lectures.find(item => item.id === id)
+      if (current && state.session?.csrfToken === csrf && (current.progress?.revision ?? 0) <= result.progress.revision) {
+        updateLibraryProgress(current, result.progress)
+      }
+    } catch (error) {
+      const current = state.lectures.find(item => item.id === id)
+      if (current && state.session?.csrfToken === csrf && error.code === 'PROGRESS_CHANGED' &&
+          (current.progress?.revision ?? 0) <= (error.progress?.revision ?? 0)) {
+        updateLibraryProgress(current, error.progress)
+      }
+      throw error
+    }
+  })
+  progressWrites.set(id, write)
+  const clear = () => { if (progressWrites.get(id) === write) progressWrites.delete(id) }
+  write.then(clear, clear)
+  return write
+}
+
+async function markLectureWatched(button) {
+  const id = button.dataset.markWatched
+  const lecture = state.lectures.find(item => item.id === id)
+  if (!lecture || button.disabled) return
+  const watched = !lecture.progress?.watched
+  button.disabled = true
+  const notice = document.querySelector('#progress-notice')
+  setNotice(notice, '')
+  try {
+    await writeLectureProgress(id, { watched })
+    setNotice(notice, t(watched ? 'watchedSaved' : 'watchedCleared'), true)
+  } catch (error) {
+    if (!sessionExpired(error)) setNotice(notice, error.code === 'PROGRESS_CHANGED' ? t('progressChanged') : errorText(error))
+  } finally {
+    button.disabled = false
+    if (!button.isConnected && document.activeElement === document.body) {
+      document.querySelector(`[data-mark-watched="${CSS.escape(id)}"]`)?.focus({ preventScroll: true })
+    }
+  }
+}
+
+function savePlayerProgress({ periodic = false, ended = false, keepalive = false } = {}) {
+  const playback = playerProgress
+  if (!playback || !playback.ready) return
+  const { video } = playback
+  const durationSeconds = video.duration
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0 || !Number.isFinite(video.currentTime)) return
+  const now = performance.now()
+  const positionSeconds = Math.min(durationSeconds, Math.round(Math.max(0, video.currentTime) * 10) / 10)
+  if (periodic && now - playback.lastReport < 12_000) return
+  if (!ended && Math.abs(positionSeconds - playback.lastPosition) < .5) return
+  playback.lastReport = now
+  playback.lastPosition = positionSeconds
+  void writeLectureProgress(playback.id, { positionSeconds, durationSeconds, ended }, keepalive).catch(error => {
+    if (playerProgress !== playback) return
+    if (playback.lastPosition === positionSeconds) {
+      playback.lastPosition = -1
+    }
+    if (error.code !== 'PROGRESS_CHANGED' && error.status !== 401 && error.status !== 403) {
+      setNotice(playback.dialog.querySelector('#player-notice'), t('progressSaveFailed'))
+    }
+  })
 }
 
 function subjectOptions(excludeId) {
@@ -841,6 +985,20 @@ function render() {
   if (state.notice) setNotice(document.querySelector('#admin-notice'), t(state.notice), true)
   const dialog = document.querySelector('#player-dialog')
   const video = dialog.querySelector('video')
+  if (user.role === 'student') {
+    video.addEventListener('loadedmetadata', () => {
+      if (playerProgress?.video !== video) return
+      if (playerProgress.resumeAt > 0 && Number.isFinite(video.duration)) {
+        video.currentTime = Math.min(playerProgress.resumeAt, Math.max(0, video.duration - .25))
+      }
+      playerProgress.lastPosition = video.currentTime
+      playerProgress.ready = true
+    })
+    video.addEventListener('timeupdate', () => savePlayerProgress({ periodic: true }))
+    video.addEventListener('pause', () => savePlayerProgress())
+    video.addEventListener('seeked', () => savePlayerProgress({ periodic: true }))
+    video.addEventListener('ended', () => savePlayerProgress({ ended: true }))
+  }
   dialog.addEventListener('fullscreenchange', () => updateFullscreenButton(dialog))
   for (const event of ['webkitbeginfullscreen', 'webkitendfullscreen']) {
     video.addEventListener(event, () => updateFullscreenButton(dialog))
@@ -852,6 +1010,10 @@ function render() {
     }
   })
   dialog.addEventListener('close', () => {
+    if (playerProgress?.dialog === dialog) {
+      savePlayerProgress()
+      playerProgress = null
+    }
     delete dialog.dataset.lectureId
     if (dialog.contains(document.fullscreenElement)) document.exitFullscreen().catch(() => {})
     if (video.webkitDisplayingFullscreen) video.webkitExitFullscreen?.()
@@ -1299,6 +1461,9 @@ function openPlayer(id) {
   const dialog = document.querySelector('#player-dialog')
   if (dialog.open) return
   const video = dialog.querySelector('video')
+  if (state.session?.user?.role === 'student') {
+    playerProgress = { id, video, dialog, resumeAt: resumePosition(lecture.progress), ready: false, lastReport: performance.now(), lastPosition: 0 }
+  }
   dialog.dataset.lectureId = id
   dialog.querySelector('#player-title').textContent = lecture.title
   dialog.querySelector('#player-handouts').innerHTML = handoutLinks(lecture)
@@ -1547,6 +1712,8 @@ main.addEventListener('click', event => {
     toggleFullscreen(document.querySelector('#player-dialog'))
   } else if (button.id === 'close-player') {
     document.querySelector('#player-dialog').close()
+  } else if (button.dataset.markWatched && state.session?.user?.role === 'student') {
+    markLectureWatched(button)
   } else if (state.session?.user?.role === 'admin' && button.matches('[data-retry-handout], [data-delete-handout]')) {
     runAdminAction(manageHandout, button)
   } else if (button.dataset.play && !adminPending) {
@@ -1596,7 +1763,11 @@ async function refreshSession() {
     const { lectures } = await request('/api/lectures')
     if (state.session !== session || signOut.disabled) return
     state.session = current
-    state.lectures = lectures
+    const localProgress = new Map(state.lectures.map(lecture => [lecture.id, lecture.progress]))
+    state.lectures = lectures.map(lecture => {
+      const local = localProgress.get(lecture.id)
+      return local?.revision > (lecture.progress?.revision ?? 0) ? { ...lecture, progress: local } : lecture
+    })
     const library = document.querySelector('#library-content')
     const player = document.querySelector('#player-dialog')
     if (!library) return
@@ -1613,6 +1784,10 @@ async function refreshSession() {
 }
 
 setInterval(refreshSession, 5000)
-document.addEventListener('visibilitychange', refreshSession)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) savePlayerProgress({ keepalive: true })
+  else refreshSession()
+})
+window.addEventListener('pagehide', () => savePlayerProgress({ keepalive: true }))
 
 initialize()
