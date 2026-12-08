@@ -28,7 +28,7 @@ const translations = {
   invalidUsername: 'استخدم من ٣ إلى ٤٠ حرفًا لاتينيًا أو رقمًا.',
   usernameInUse: 'اسم المستخدم مستخدم بالفعل.',
   instructorLogin: 'دخول المُدرّس',
-  studentIntro: 'سجّل الدخول برقم الطالب وكلمة المرور اللذين زوّدك بهما المُدرّس.',
+  studentIntro: 'أدخل رقم الطالب وكلمة المرور، أو الصق بيانات الدخول التي نسخها لك المُدرّس.',
   adminIntro: 'سجّل الدخول لرفع المحاضرات وإدارة اشتراكات المواد.',
   adminNote: 'هذه الصفحة مخصصة لحساب المُدرّس.',
   library: 'مكتبة المحاضرات', welcomeStudent: 'أهلًا، {name}',
@@ -1070,11 +1070,29 @@ async function copyCredentials() {
   const notice = document.querySelector('#copy-notice')
   try {
     await navigator.clipboard.writeText(t('studentId') + ': ' + credentials.username + '\n' +
-      t('password') + ': ' + credentials.password)
+      t('password') + ': ' + credentials.password + '\n' + new URL('/student', location.origin).href)
     setNotice(notice, t('credentialsCopied'), true)
   } catch {
     setNotice(notice, t('credentialsCopyFailed'))
   }
+}
+
+function pasteStudentCredentials(event) {
+  const form = event.target.closest('#login-form')
+  if (!form || state.role !== 'student' || !event.clipboardData) return
+
+  const text = event.clipboardData.getData('text/plain').replace(/\p{Bidi_Control}/gu, '')
+  const lines = text.split(/\r?\n/).map(line => line.trim())
+  const copiedField = label => lines.find(line => line.startsWith(label + ':'))?.slice(label.length + 1).trim()
+  const studentId = copiedField(t('studentId')) ?? (event.target.name === 'username' ? text.trim() : '')
+  const password = copiedField(t('password'))
+  const validId = /^[0-9٠-٩۰-۹]{8}$/.test(studentId)
+  const validPassword = /^[A-Za-z0-9_-]{12}$/.test(password ?? '')
+  if (!validId && !validPassword) return
+
+  event.preventDefault()
+  if (validId) form.elements.username.value = studentId
+  if (validPassword) form.elements.password.value = password
 }
 
 async function saveSubject(form) {
@@ -1378,6 +1396,8 @@ main.addEventListener('change', event => {
     input.previousElementSibling.textContent = input.files[0]?.name ?? t('selectVideo')
   }
 })
+
+main.addEventListener('paste', pasteStudentCredentials)
 
 main.addEventListener('submit', event => {
   const form = event.target

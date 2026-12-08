@@ -545,7 +545,14 @@ async function signIn(req, res, ownerSignIn = false) {
   const knownBrowser = registered && registered.token_hash === requestDeviceHash(req, user.email);
   const accountLimitKey = 'username:' + username + (knownBrowser ? ':registered' : '');
   limitLogin(accountLimitKey, 8, 5 * 60_000);
-  const passwordOk = await verifyPassword(body.password, user?.password ?? dummyPassword);
+  const storedPassword = user?.password ?? dummyPassword;
+  const pastedPassword = body.role === 'student'
+    ? body.password.replace(/^[\s\p{Bidi_Control}]+|[\s\p{Bidi_Control}]+$/gu, '')
+    : body.password;
+  // Keep exact passwords valid, including ones set by an instructor with spaces.
+  const passwordOk = await verifyPassword(body.password, storedPassword) ||
+    (pastedPassword !== body.password && /^[A-Za-z0-9_-]{12}$/.test(pastedPassword) &&
+      await verifyPassword(pastedPassword, storedPassword));
   if (!user || !passwordOk || user.role !== body.role || Boolean(user.is_owner) !== ownerSignIn) {
     throw new HttpError(401, 'INVALID_LOGIN', 'اسم المستخدم أو كلمة المرور غير صحيحة.');
   }

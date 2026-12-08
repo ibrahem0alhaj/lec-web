@@ -173,7 +173,7 @@ test('site routes, account controls and video access enforce their contracts', a
     headers: { ...instructor, ...json },
     body: JSON.stringify({ username: studentId, subjectIds }),
   });
-  const student = await login(studentId, studentPassword, 'student');
+  const student = await login(studentId, ' \u200f' + studentPassword + '\u2069 ', 'student');
   assert.equal((await get('/api/students', { headers: student })).status, 403);
   const withoutCsrf = await get('/api/students', { ...grant([mathematics.id]), headers: { ...json, Cookie: instructor.Cookie } });
   assert.equal(withoutCsrf.status, 403);
