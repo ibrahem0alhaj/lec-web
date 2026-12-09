@@ -105,6 +105,16 @@ db.exec(`
     name TEXT NOT NULL UNIQUE,
     active INTEGER NOT NULL DEFAULT 1
   );
+  CREATE TABLE IF NOT EXISTS lecture_sections (
+    id INTEGER PRIMARY KEY,
+    subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    UNIQUE (subject_id, name)
+  );
+  CREATE TABLE IF NOT EXISTS site_content (
+    key TEXT PRIMARY KEY,
+    body TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS subject_prices (
     subject_id INTEGER PRIMARY KEY REFERENCES subjects(id) ON DELETE CASCADE,
     first_midterm INTEGER NOT NULL CHECK(first_midterm >= 0),
@@ -142,6 +152,32 @@ if (!db.prepare('PRAGMA table_info(lectures)').all().some(column => column.name 
   `);
 }
 db.exec('CREATE INDEX IF NOT EXISTS lectures_by_subject ON lectures(subject_id)');
+if (!db.prepare('PRAGMA table_info(lectures)').all().some(column => column.name === 'section_id')) {
+  db.exec('ALTER TABLE lectures ADD COLUMN section_id INTEGER REFERENCES lecture_sections(id) ON DELETE SET NULL');
+}
+db.exec('CREATE INDEX IF NOT EXISTS lectures_by_section ON lectures(section_id)');
+
+const lectureSections = {
+  list: db.prepare('SELECT id, subject_id AS subjectId, name FROM lecture_sections ORDER BY id'),
+  forStudent: db.prepare(`
+    SELECT c.id, c.subject_id AS subjectId, c.name FROM lecture_sections c
+    JOIN subjects s ON s.id = c.subject_id AND s.active = 1
+    JOIN student_subjects ss ON ss.subject_id = c.subject_id AND ss.email = ?
+    ORDER BY c.id
+  `),
+  find: db.prepare('SELECT 1 FROM lecture_sections WHERE id = ? AND subject_id = ?'),
+  create: db.prepare(`
+    INSERT INTO lecture_sections (subject_id, name) VALUES (?, ?)
+    ON CONFLICT(subject_id, name) DO NOTHING RETURNING id, subject_id AS subjectId, name
+  `),
+};
+const pricingIntroduction = {
+  read: db.prepare("SELECT body FROM site_content WHERE key = 'pricing-introduction'"),
+  save: db.prepare(`
+    INSERT INTO site_content (key, body) VALUES ('pricing-introduction', ?)
+    ON CONFLICT(key) DO UPDATE SET body = excluded.body
+  `),
+};
 
 const subjects = {
   list: db.prepare(`
@@ -665,6 +701,38 @@ function requireActiveSubject(id) {
   return subject;
 }
 
+async function createLectureSection(req, res, subjectId) {
+  const body = await readJson(req);
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  if (!name || name.length > 100 || /[\x00-\x1f\x7f]/u.test(name)) {
+    badInput('أدخل اسم القسم في سطر واحد بما لا يزيد عن ١٠٠ حرف.');
+  }
+  requireUser(getSession(req), 'admin');
+  requireActiveSubject(subjectId);
+  const section = lectureSections.create.get(subjectId, name);
+  if (!section) throw new HttpError(409, 'SECTION_EXISTS', 'يوجد قسم بهذا الاسم في المادة.');
+  json(res, 201, { section });
+}
+
+function requireLectureSection(subjectId, sectionId) {
+  if (sectionId === null || sectionId === undefined) return null;
+  if (!Number.isSafeInteger(sectionId) || sectionId < 1 || !lectureSections.find.get(sectionId, subjectId)) {
+    throw new HttpError(400, 'INVALID_SECTION', 'اختر قسمًا تابعًا للمادة.');
+  }
+  return sectionId;
+}
+
+async function savePricingIntroduction(req, res) {
+  const body = await readJson(req);
+  if (typeof body.introduction !== 'string' || body.introduction.length > 2000) {
+    badInput('اكتب نبذة لا تزيد عن ٢٠٠٠ حرف.');
+  }
+  const introduction = body.introduction.replace(/\r\n?/g, '\n').trim();
+  requireUser(getSession(req), 'admin');
+  pricingIntroduction.save.run(introduction);
+  json(res, 200, { introduction });
+}
+
 async function createSubject(req, res) {
   const body = await readJson(req);
   const name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -843,6 +911,7 @@ function publicLecture(row) {
     description: row.description_ar,
     subject: row.subject_name ?? row.subject_ar,
     subjectId: row.subject_id,
+    sectionId: row.section_id,
     durationMinutes: row.duration_minutes,
     createdAt: row.created_at,
     size: row.size,
@@ -948,6 +1017,8 @@ async function uploadLecture(req, res, params, session) {
   const title = lectureText(params, 'title', 160);
   const description = lectureText(params, 'description', 2_000);
   const subjectId = requireActiveSubject(Number(params.get('subjectId'))).id;
+  const sectionValue = params.get('sectionId');
+  const sectionId = requireLectureSection(subjectId, sectionValue ? Number(sectionValue) : null);
   if (!title) badInput('أدخل عنوان المحاضرة.');
   const durationValue = params.get('durationMinutes')?.trim();
   const duration = durationValue ? Number(normalizeDigits(durationValue)) : null;
@@ -989,13 +1060,14 @@ async function uploadLecture(req, res, params, session) {
     finalFileCreated = true;
     requireUser(getSession(req), 'admin');
     const subject = requireActiveSubject(subjectId);
+    requireLectureSection(subjectId, sectionId);
     const lecture = db.prepare(`
       INSERT INTO lectures (
         id, title_en, title_ar, description_en, description_ar, subject_en, subject_ar,
-        duration_minutes, created_at, size, mime_type, subject_id
-      ) VALUES (?, '', ?, '', ?, '', ?, ?, ?, ?, ?, ?) RETURNING *
+        duration_minutes, created_at, size, mime_type, subject_id, section_id
+      ) VALUES (?, '', ?, '', ?, '', ?, ?, ?, ?, ?, ?, ?) RETURNING *
     `).get(id, title, description, subject.name,
-      duration, new Date().toISOString(), size, mime, subject.id);
+      duration, new Date().toISOString(), size, mime, subject.id, sectionId);
     lectureSaved = true;
     json(res, 201, { lecture: publicLecture(lecture) });
   } finally {
@@ -1381,11 +1453,17 @@ async function route(req, res) {
 
   if (method === 'GET' && pathname === '/api/prices') {
     return json(res, 200, {
+      introduction: pricingIntroduction.read.get()?.body ?? '',
       subjects: subjects.publishedPrices.all().map(row => ({ name: row.name, prices: priceAmounts(row) })),
     });
   }
 
   const session = getSession(req);
+  if (method === 'PUT' && pathname === '/api/prices/introduction') {
+    requireUser(session, 'admin');
+    requireCsrf(req, session);
+    return savePricingIntroduction(req, res);
+  }
   if (method === 'GET' && pathname === '/api/session') {
     return json(res, 200, session && hasAccess(session)
       ? { user: publicUser(session), csrfToken: session.csrf_token }
@@ -1431,6 +1509,12 @@ async function route(req, res) {
       requireCsrf(req, session);
       return createSubject(req, res);
     }
+  }
+  const sectionsMatch = /^\/api\/subjects\/(\d+)\/sections$/.exec(pathname);
+  if (sectionsMatch && method === 'POST') {
+    requireUser(session, 'admin');
+    requireCsrf(req, session);
+    return createLectureSection(req, res, Number(sectionsMatch[1]));
   }
   const subjectPricesMatch = /^\/api\/subjects\/(\d+)\/prices$/.exec(pathname);
   if (subjectPricesMatch && method === 'PUT') {
@@ -1501,9 +1585,12 @@ async function route(req, res) {
           LEFT JOIN lecture_progress p ON p.lecture_id = l.id AND p.email = ss.email
           ORDER BY l.created_at DESC, l.id DESC
         `).all(session.email);
-      return json(res, 200, { lectures: lectures.map(row => session.role === 'student'
-        ? { ...publicLecture(row), progress: publicProgress(row) }
-        : publicLecture(row)) });
+      return json(res, 200, {
+        sections: session.role === 'student' ? lectureSections.forStudent.all(session.email) : lectureSections.list.all(),
+        lectures: lectures.map(row => session.role === 'student'
+          ? { ...publicLecture(row), progress: publicProgress(row) }
+          : publicLecture(row)),
+      });
     }
     if (method === 'POST') {
       requireUser(session, 'admin');
@@ -1552,9 +1639,12 @@ async function route(req, res) {
       const body = await readJson(req);
       requireUser(getSession(req), 'admin');
       const subject = requireActiveSubject(body.subjectId);
+      const sectionId = requireLectureSection(subject.id, body.sectionId);
       const lecture = db.prepare(`
-        UPDATE lectures SET subject_id = ?, subject_ar = ? WHERE id = ? RETURNING *
-      `).get(subject.id, subject.name, id);
+        UPDATE lectures
+        SET subject_ar = ?, section_id = CASE WHEN subject_id = ? AND ? THEN section_id ELSE ? END, subject_id = ?
+        WHERE id = ? RETURNING *
+      `).get(subject.name, subject.id, Number(body.sectionId === undefined), sectionId, subject.id, id);
       if (!lecture) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على المحاضرة.');
       for (const [controller, stream] of liveStreams) {
         if (stream.lectureId !== id) continue;

@@ -62,7 +62,13 @@ const translations = {
   mySubjects: 'موادي', lectureCount: 'عدد المحاضرات: {count}',
   subjectEmpty: 'لم تُنشر محاضرات لهذه المادة بعد.', noSubscriptions: 'لم يُفعّل المُدرّس اشتراكك في أي مادة بعد.', noAssignedSubjects: 'لا توجد مواد معيّنة.',
   subjects: 'المواد', studentSubjects: 'المواد المشترك بها', selectSubject: 'اختر مادة',
+  lectureSection: 'القسم', unsectioned: 'بدون قسم', ungroupedLectures: 'محاضرات أخرى',
+  addLectureSection: 'إضافة قسم للمادة', sectionName: 'اسم القسم', sectionAdded: 'تمت إضافة القسم.',
+  sectionExists: 'يوجد قسم بهذا الاسم في المادة.', invalidSection: 'اختر قسمًا تابعًا للمادة.',
+  organizeLecture: 'تنظيم المحاضرة', savePlacement: 'حفظ', placementSaved: 'تم حفظ موقع المحاضرة.',
   pricing: 'سعر الاشتراك', firstMidterm: 'الاختبار النصفي الأول',
+  aboutSite: 'نبذة عن الموقع', introductionHint: 'يظهر هذا النص للزوار في صفحة سعر الاشتراك.',
+  introductionSaved: 'تم حفظ النبذة.', saveIntroduction: 'حفظ النبذة',
   secondMidterm: 'الاختبار النصفي الثاني', final: 'الاختبار النهائي',
   noPrices: 'لم تُنشر أسعار الاشتراكات بعد.',
   editPrices: 'تعديل الأسعار', savePrices: 'حفظ الأسعار', pricesSaved: 'تم حفظ الأسعار.',
@@ -78,7 +84,6 @@ const translations = {
   hideSubjectConfirm: 'هل تريد إخفاء «{name}» ومحاضراتها عن الطلاب؟',
   subjectHidden: 'تم إخفاء المادة.', subjectRestored: 'تم إظهار المادة.',
   subjectExists: 'اسم المادة موجود بالفعل.', invalidSubject: 'اختر مادة متاحة.',
-  changeSubject: 'نقل إلى مادة أخرى', saveSubject: 'نقل', subjectChanged: 'تم نقل المحاضرة.',
   emptyLectures: 'لم تُنشر أي محاضرات بعد.',
   instructorWorkspace: 'لوحة المُدرّس',
   lectures: 'المحاضرات', students: 'الطلاب', upload: 'رفع محاضرة', uploading: 'جارٍ الرفع…',
@@ -122,6 +127,8 @@ const translations = {
 }
 
 const errorKeys = {
+  SECTION_EXISTS: 'sectionExists',
+  INVALID_SECTION: 'invalidSection',
   INVALID_LOGIN: 'invalidLogin',
   INVALID_USERNAME: 'invalidUsername',
   USERNAME_IN_USE: 'usernameInUse',
@@ -150,10 +157,12 @@ const state = {
   instructors: [],
   editingInstructor: null,
   lectures: [],
+  sections: [],
   students: [],
   deviceAlerts: [],
   subjects: [],
   pricingSubject: null,
+  introduction: '',
   editing: null,
   passwordStudent: null,
   newCredentials: null,
@@ -304,10 +313,10 @@ function handoutManager(lecture) {
   </details>`
 }
 
-function lectureFiles(lecture) {
+function lectureFiles(lecture, headingLevel) {
   if (!lecture.handouts.length) return ''
   return `<div class="lecture-files">
-    <h4>ملفات المحاضرة</h4>
+    <h${headingLevel}>ملفات المحاضرة</h${headingLevel}>
     <ul>${lecture.handouts.map(file => `
       <li><a download href="${handoutUrl(lecture.id, file.id)}" aria-label="تنزيل ${escapeHTML(file.name)}">
         <span class="file-format" dir="ltr" aria-hidden="true">${escapeHTML(file.name.split('.').pop().toUpperCase())}</span>
@@ -362,7 +371,7 @@ function continueWatchingCard() {
   </section>`
 }
 
-function lectureCards(lectures) {
+function lectureCards(lectures, headingLevel = 3) {
   if (!lectures.length) return `<p class="empty subject-empty">${word('subjectEmpty')}</p>`
   return `<ul class="lecture-list">${lectures.map(lecture => `
     <li class="lecture-card">
@@ -372,13 +381,32 @@ function lectureCards(lectures) {
         ${lecture.durationMinutes ? `<span class="preview-duration">${word('length', { count: arabicNumber.format(lecture.durationMinutes) })}</span>` : ''}
       </button>
       <div class="lecture-body">
-        <h3 dir="auto">${escapeHTML(lecture.title)}</h3>
+        <h${headingLevel} dir="auto">${escapeHTML(lecture.title)}</h${headingLevel}>
         ${lecture.description ? `<p dir="auto">${escapeHTML(lecture.description)}</p>` : ''}
         <div data-progress-card="${escapeHTML(lecture.id)}">${lectureProgressControls(lecture)}</div>
       </div>
-      ${lectureFiles(lecture)}
+      ${lectureFiles(lecture, headingLevel + 1)}
     </li>
   `).join('')}</ul>`
+}
+
+function subjectLectures(subjectId, lectures) {
+  const sections = state.sections.filter(section => section.subjectId === subjectId)
+  const groups = new Map(sections.map(section => [section.id, []]))
+  const unsectioned = []
+  for (const lecture of lectures) (groups.get(lecture.sectionId) ?? unsectioned).push(lecture)
+  const published = sections.filter(section => groups.get(section.id).length)
+  if (!published.length) return lectureCards(lectures)
+
+  return published.map(section => `
+    <section class="lecture-group" aria-labelledby="lecture-section-${section.id}">
+      <h3 id="lecture-section-${section.id}" dir="auto">${escapeHTML(section.name)}</h3>
+      ${lectureCards(groups.get(section.id), 4)}
+    </section>`).join('') + (unsectioned.length ? `
+    <section class="lecture-group" aria-labelledby="unsectioned-${subjectId}">
+      <h3 id="unsectioned-${subjectId}">${word('ungroupedLectures')}</h3>
+      ${lectureCards(unsectioned, 4)}
+    </section>` : '')
 }
 
 function studentLibraryContents(student) {
@@ -407,7 +435,7 @@ function studentLibraryContents(student) {
           <div class="library-subjects">${subscriptions.map(subject => `
             <section class="subject-section" id="subject-${subject.id}" aria-labelledby="subject-title-${subject.id}" tabindex="-1">
               <h2 id="subject-title-${subject.id}" dir="auto">${escapeHTML(subject.name)}</h2>
-              ${lectureCards(lecturesBySubject.get(subject.id))}
+              ${subjectLectures(subject.id, lecturesBySubject.get(subject.id))}
             </section>
           `).join('')}</div>
         </div>
@@ -552,39 +580,72 @@ function savePlayerProgress({ periodic = false, ended = false, keepalive = false
   })
 }
 
-function subjectOptions(excludeId) {
+function subjectOptions(selectedId) {
   return `<option value="">${word('selectSubject')}</option>` +
-    state.subjects.filter(subject => subject.active && subject.id !== excludeId)
-      .map(subject => `<option value="${subject.id}">${escapeHTML(subject.name)}</option>`).join('')
+    state.subjects.filter(subject => subject.active)
+      .map(subject => `<option value="${subject.id}" ${subject.id === selectedId ? 'selected' : ''}>${escapeHTML(subject.name)}</option>`).join('')
+}
+
+function sectionOptions(subjectId, selectedId) {
+  return `<option value="">${word('unsectioned')}</option>` + state.sections
+    .filter(section => section.subjectId === subjectId)
+    .map(section => `<option value="${section.id}" ${section.id === selectedId ? 'selected' : ''}>${escapeHTML(section.name)}</option>`).join('')
+}
+
+function updateSectionSelect(form, selectedId) {
+  const subjectId = Number(form.elements.subjectId.value)
+  const select = form.elements.sectionId
+  select.innerHTML = sectionOptions(subjectId, selectedId)
+  select.disabled = !subjectId
 }
 
 function adminLectures() {
   const hasActiveSubjects = state.subjects.some(subject => subject.active)
-  const items = state.lectures.map(lecture => `
+  const sections = new Map(state.sections.map(section => [section.id, section.name]))
+  const items = state.lectures.map(lecture => {
+    const activeSubjectId = state.subjects.some(subject => subject.active && subject.id === lecture.subjectId) ? lecture.subjectId : null
+    const section = sections.get(lecture.sectionId)
+    return `
     <li>
       <div class="item-details">
         <strong dir="auto">${escapeHTML(lecture.title)}</strong>
         ${lecture.subject ? `<small dir="auto">${escapeHTML(lecture.subject)}</small>` : ''}
+        ${section ? `<small dir="auto">${escapeHTML(section)}</small>` : ''}
       </div>
       <div class="item-actions lecture-manage-actions">
-        ${state.subjects.some(subject => subject.active && subject.id !== lecture.subjectId) ? `
-          <form class="lecture-subject-form" data-move-lecture="${escapeHTML(lecture.id)}">
-            <select name="subjectId" aria-label="${actionLabel('changeSubject', lecture.title)}" required>${subjectOptions(lecture.subjectId)}</select>
-            <button type="submit" class="secondary">${word('saveSubject')}</button>
-          </form>
-        ` : ''}
         <button type="button" class="text-button" data-play="${escapeHTML(lecture.id)}" aria-label="${actionLabel('preview', lecture.title)}">${word('preview')}</button>
         <button type="button" class="text-button danger" data-remove="${escapeHTML(lecture.id)}" aria-label="${actionLabel('remove', lecture.title)}">${word('remove')}</button>
       </div>
+      ${hasActiveSubjects ? `<details class="lecture-placement">
+        <summary>${word('organizeLecture')}</summary>
+        <form data-move-lecture="${escapeHTML(lecture.id)}">
+          <label class="field">${word('subject')}<select name="subjectId" required>${subjectOptions(activeSubjectId)}</select></label>
+          <label class="field">${word('lectureSection')}
+            <select name="sectionId" ${activeSubjectId ? '' : 'disabled'}>${sectionOptions(activeSubjectId, lecture.sectionId)}</select>
+          </label>
+          <button type="submit" class="secondary">${word('savePlacement')}</button>
+          <p class="notice" role="status"></p>
+        </form>
+      </details>` : ''}
       ${handoutManager(lecture)}
-    </li>`).join('')
+    </li>`
+  }).join('')
   return `
     <div class="admin-grid">
       <section class="panel" aria-labelledby="upload-heading">
         <h2 id="upload-heading">${word('upload')}</h2>
-        ${hasActiveSubjects ? `<form id="upload-form">
+        ${hasActiveSubjects ? `<details class="section-creator">
+          <summary>${word('addLectureSection')}</summary>
+          <form id="lecture-section-form">
+            <label class="field">${word('subject')}<select name="subjectId" required>${subjectOptions()}</select></label>
+            <label class="field">${word('sectionName')}<input name="name" dir="auto" maxlength="100" required></label>
+            <button type="submit" class="secondary">${word('addLectureSection')}</button>
+            <p class="notice" role="status"></p>
+          </form>
+        </details><form id="upload-form">
           <label class="field">${word('title')}<input name="title" maxlength="160" required></label>
           <label class="field">${word('subject')}<select name="subjectId" required>${subjectOptions()}</select></label>
+          <label class="field">${word('lectureSection')}<select name="sectionId" disabled>${sectionOptions()}</select></label>
           <label class="field">${word('description')}<textarea name="description" maxlength="2000"></textarea></label>
           <label class="field">${word('duration')}<input type="number" name="durationMinutes" min="1" max="1440" step="1"></label>
           <label class="field">${word('videoFile')}
@@ -747,12 +808,16 @@ function priceFields(prices) {
   </fieldset>`
 }
 
-function pricingTemplate(subjects) {
+function pricingTemplate(subjects, introduction) {
   return `<div class="workspace pricing-page">
     <header class="pricing-heading page-banner">
       <h1>${word('pricing')}</h1>
       <p>${word('pricesCurrency')}</p>
     </header>
+    ${introduction ? `<section class="panel pricing-introduction" aria-labelledby="pricing-introduction-heading">
+      <h2 id="pricing-introduction-heading">${word('aboutSite')}</h2>
+      <p dir="auto">${escapeHTML(introduction)}</p>
+    </section>` : ''}
     ${subjects.length ? `<div class="pricing-grid">${subjects.map(subject => `
       <article class="price-card">
         <h2 dir="auto">${escapeHTML(subject.name)}</h2>
@@ -799,7 +864,16 @@ function adminSubjects() {
         <h2>${word('subjects')}</h2>
         ${items ? `<ul class="manage-list">${items}</ul>` : `<p class="empty">${word('noPublishedSubjects')}</p>`}
       </section>
-    </div>`
+    </div>
+    <section class="panel introduction-editor" aria-labelledby="introduction-heading">
+      <h2 id="introduction-heading">${word('aboutSite')}</h2>
+      <form id="pricing-introduction-form">
+        <label class="field" for="pricing-introduction">${word('introductionHint')}</label>
+        <textarea id="pricing-introduction" name="introduction" dir="auto" rows="5" maxlength="2000">${escapeHTML(state.introduction)}</textarea>
+        <button type="submit" class="primary">${word('saveIntroduction')}</button>
+        <p class="notice" role="status"></p>
+      </form>
+    </section>`
 }
 
 function dialogTemplate() {
@@ -1101,7 +1175,9 @@ async function loadData({ alerts = false } = {}) {
   const user = state.session?.user
   if (!user) return
   if (user.role === 'student') {
-    state.lectures = (await request('/api/lectures')).lectures
+    const { lectures, sections = [] } = await request('/api/lectures')
+    state.lectures = lectures
+    state.sections = sections
     return
   }
   const tab = state.tab
@@ -1111,12 +1187,15 @@ async function loadData({ alerts = false } = {}) {
   }
   const started = performance.now()
   const panelRequest = tabPaths[tab] && request(tabPaths[tab])
-  const [panel, subjects, deviceAlerts] = await Promise.all([
+  const [panel, subjects, deviceAlerts, pricing] = await Promise.all([
     tab === 'overview' ? panelRequest.then(data => ({ ...data, browserLatencyMs: Math.round(performance.now() - started) })) : panelRequest,
     ['lectures', 'subjects', 'students'].includes(tab) && request('/api/subjects'),
-    alerts && request('/api/device-alerts')
+    alerts && request('/api/device-alerts'),
+    tab === 'subjects' && request('/api/prices')
   ])
   if (panel) state[tab] = tab === 'overview' ? panel : panel[tab]
+  if (tab === 'lectures') state.sections = panel.sections ?? []
+  if (pricing) state.introduction = pricing.introduction ?? ''
   if (subjects) {
     state.subjects = subjects.subjects
     if (!state.subjects.some(subject => String(subject.id) === state.studentFilters.subject)) {
@@ -1136,9 +1215,9 @@ async function initialize(signedInSession) {
   main.innerHTML = `<div class="workspace"><p role="status">${word('loading')}</p></div>`
   try {
     if (onPricingPage) {
-      const { subjects } = await request('/api/prices')
+      const { subjects, introduction } = await request('/api/prices')
       document.title = t('pricing') + ' | إشراقة فهم'
-      main.innerHTML = pricingTemplate(subjects)
+      main.innerHTML = pricingTemplate(subjects, introduction)
       return
     }
     const session = signedInSession ?? await request('/api/session')
@@ -1171,6 +1250,7 @@ function returnToLogin(message) {
   state.instructors = []
   pendingHandouts.clear()
   state.lectures = []
+  state.sections = []
   state.subjects = []
   state.students = []
   state.deviceAlerts = []
@@ -1178,6 +1258,7 @@ function returnToLogin(message) {
   state.editingInstructor = null
   state.passwordStudent = null
   state.pricingSubject = null
+  state.introduction = ''
   state.newCredentials = null
   state.studentFilters = { subject: '', date: '', sort: 'newest' }
   state.tab = ownerPath ? 'overview' : 'lectures'
@@ -1462,22 +1543,78 @@ async function saveSubject(form) {
   }
 }
 
+async function addLectureSection(form) {
+  const fields = new FormData(form)
+  const subjectId = Number(fields.get('subjectId'))
+  const notice = form.querySelector('.notice')
+  setNotice(notice, '')
+  setBusy(form, true, 'saving')
+  try {
+    const { section } = await request('/api/subjects/' + subjectId + '/sections', {
+      method: 'POST', data: { name: fields.get('name') }
+    })
+    state.sections.push(section)
+    const upload = document.querySelector('#upload-form')
+    if (!upload.elements.subjectId.value || Number(upload.elements.subjectId.value) === subjectId) {
+      upload.elements.subjectId.value = subjectId
+      updateSectionSelect(upload, section.id)
+    }
+    for (const placement of main.querySelectorAll('form[data-move-lecture]')) {
+      if (Number(placement.elements.subjectId.value) === subjectId) {
+        updateSectionSelect(placement, Number(placement.elements.sectionId.value))
+      }
+    }
+    if (form.elements.name.value === fields.get('name')) form.elements.name.value = ''
+    setNotice(notice, t('sectionAdded'), true)
+    form.elements.name.focus()
+  } catch (error) {
+    if (!sessionExpired(error)) setNotice(notice, errorText(error))
+  } finally {
+    setBusy(form, false, 'addLectureSection')
+  }
+}
+
+async function saveIntroduction(form) {
+  const field = form.elements.introduction
+  const notice = form.querySelector('.notice')
+  field.readOnly = true
+  setNotice(notice, '')
+  setBusy(form, true, 'saving')
+  try {
+    const { introduction } = await request('/api/prices/introduction', {
+      method: 'PUT', data: { introduction: field.value }
+    })
+    state.introduction = introduction
+    field.value = introduction
+    setNotice(notice, t('introductionSaved'), true)
+  } catch (error) {
+    if (!sessionExpired(error)) setNotice(notice, errorText(error))
+  } finally {
+    field.readOnly = false
+    setBusy(form, false, 'saveIntroduction')
+  }
+}
+
 async function moveLecture(form) {
-  const subjectId = Number(new FormData(form).get('subjectId'))
+  const fields = new FormData(form)
+  const subjectId = Number(fields.get('subjectId'))
+  const sectionId = Number(fields.get('sectionId')) || null
   const id = form.dataset.moveLecture
+  const notice = form.querySelector('.notice')
+  setNotice(notice, '')
   setBusy(form, true, 'saving')
   try {
     const { lecture } = await request('/api/lectures/' + encodeURIComponent(id), {
-      method: 'PATCH', data: { subjectId }
+      method: 'PATCH', data: { subjectId, sectionId }
     })
     state.lectures = state.lectures.map(item => item.id === lecture.id ? lecture : item)
-    state.notice = 'subjectChanged'
+    state.notice = 'placementSaved'
     render()
     focusRowAction('data-play', id)
   } catch (error) {
-    if (!sessionExpired(error)) setNotice(document.querySelector('#admin-notice'), errorText(error))
+    if (!sessionExpired(error)) setNotice(notice, errorText(error))
   } finally {
-    setBusy(form, false, 'saveSubject')
+    setBusy(form, false, 'savePlacement')
   }
 }
 
@@ -1731,9 +1868,11 @@ async function adminAction(button) {
 
 const adminForms = {
   'upload-form': upload,
+  'lecture-section-form': addLectureSection,
   'approval-form': approve,
   'student-password-form': changeStudentPassword,
   'subject-form': saveSubject,
+  'pricing-introduction-form': saveIntroduction,
   'instructor-form': saveInstructor
 }
 
@@ -1767,6 +1906,10 @@ main.addEventListener('input', event => {
 main.addEventListener('change', event => {
   const input = event.target
   input.setCustomValidity?.('')
+  if (input.name === 'subjectId' && input.form?.elements.sectionId) {
+    updateSectionSelect(input.form)
+    if (input.form.id === 'upload-form') document.querySelector('#lecture-section-form').elements.subjectId.value = input.value
+  }
   if (input.closest('#student-filters')) {
     state.studentFilters[input.name] = input.value
     const students = filteredStudents()
@@ -1865,9 +2008,10 @@ async function refreshSession() {
       return
     }
     if (JSON.stringify(current.user.subjects) === JSON.stringify(session.user.subjects)) return
-    const { lectures } = await request('/api/lectures')
+    const { lectures, sections = [] } = await request('/api/lectures')
     if (state.session !== session || signOut.disabled) return
     state.session = current
+    state.sections = sections
     const localProgress = new Map(state.lectures.map(lecture => [lecture.id, lecture.progress]))
     state.lectures = lectures.map(lecture => {
       const local = localProgress.get(lecture.id)

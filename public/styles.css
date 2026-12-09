@@ -189,7 +189,7 @@ textarea { resize: vertical; min-height: 96px; }
 .lecture-watched { padding: 2px 8px; border-radius: 6px; background: var(--soft); color: var(--burgundy-dark); font-size: .8rem; font-weight: 700; }
 .library-layout:has(.library-nav) { display: grid; grid-template-columns: minmax(162px, .22fr) minmax(0, 1fr); gap: 22px; align-items: start; }
 .library-nav { border: 1px solid var(--line); border-radius: 16px; padding: 15px; background: var(--white); }
-.library-nav h2, .lecture-files h4 { margin: 0 0 8px; font-size: .9rem; color: var(--muted); }
+.library-nav h2, .lecture-files :is(h4, h5) { margin: 0 0 8px; font-size: .9rem; color: var(--muted); }
 .library-nav ul, .lecture-list, .lecture-files ul { list-style: none; padding: 0; margin: 0; }
 .library-nav ul { display: grid; gap: 5px; }
 .library-nav a {
@@ -201,6 +201,8 @@ textarea { resize: vertical; min-height: 96px; }
 .subject-section { scroll-margin-block-start: 16px; }
 .subject-section + .subject-section { margin-block-start: 32px; padding-block-start: 24px; border-block-start: 1px solid var(--line); }
 .subject-section h2 { margin: 0 0 14px; font-size: clamp(1.25rem, 2.4vw, 1.65rem); text-align: right; overflow-wrap: anywhere; }
+.lecture-group + .lecture-group { margin-block-start: 22px; }
+.lecture-group > h3 { margin: 0 0 12px; padding-inline-start: 10px; border-inline-start: 3px solid var(--gold); color: var(--burgundy-dark); font-size: 1.08rem; overflow-wrap: anywhere; }
 .lecture-list {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 268px), 1fr));
   gap: clamp(14px, 2vw, 22px);
@@ -225,7 +227,7 @@ textarea { resize: vertical; min-height: 96px; }
 .lecture-preview:hover .preview-action, .lecture-preview:focus-visible .preview-action { background: var(--burgundy); }
 .preview-duration { inset-inline-end: 10px; }
 .lecture-body { flex: 1; padding: 15px 16px; min-width: 0; text-align: right; overflow-wrap: anywhere; }
-.lecture-body h3 { margin: 0; font-size: clamp(1.05rem, 2vw, 1.2rem); line-height: 1.5; }
+.lecture-body :is(h3, h4) { margin: 0; font-size: clamp(1.05rem, 2vw, 1.2rem); line-height: 1.5; }
 .lecture-body p { margin: 5px 0 0; color: var(--muted); white-space: pre-wrap; font-size: .94rem; }
 .lecture-files {
   padding: 9px 16px 5px;
@@ -259,6 +261,10 @@ textarea { resize: vertical; min-height: 96px; }
 .price-fields .field:last-child { margin-bottom: 0; }
 .pricing-page { max-width: 1120px; }
 .pricing-heading p { color: var(--soft); margin: 6px 0 0; }
+.pricing-introduction { margin-block-end: 18px; }
+.pricing-introduction p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.introduction-editor { margin-block-start: 18px; }
+.introduction-editor textarea { display: block; margin-block-end: 12px; }
 .pricing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 18px; }
 .price-card { min-width: 0; background: var(--white); border: 1px solid var(--line); border-radius: var(--card-radius); box-shadow: var(--surface-shadow); }
 .price-card h2 { margin: 0; padding: 17px 20px; border-radius: calc(var(--card-radius) - 1px) calc(var(--card-radius) - 1px) 0 0; background: var(--soft); color: var(--burgundy-dark); font-size: 1.4rem; overflow-wrap: anywhere; }
@@ -317,9 +323,14 @@ textarea { resize: vertical; min-height: 96px; }
 .subject-choices { min-width: 0; margin: 0 0 16px; padding: 6px 12px; border: 1px solid var(--control-border); border-radius: 6px; }
 .subject-choices label { display: flex; min-height: 44px; align-items: center; gap: 8px; padding-block: 5px; overflow-wrap: anywhere; }
 .subject-choices input { flex: none; width: 20px; min-height: 0; height: 20px; accent-color: var(--burgundy); }
-.lecture-subject-form { display: flex; flex: 1 1 100%; gap: 6px; min-width: 0; }
-.lecture-subject-form select { flex: 1; width: 0; }
-.lecture-subject-form button { flex: none; }
+.section-creator { margin-block-end: 16px; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
+.section-creator summary, .lecture-placement summary { cursor: pointer; color: var(--burgundy-dark); font-weight: 700; }
+.section-creator form { margin-block-start: 12px; }
+.lecture-placement { flex-basis: 100%; min-width: 0; }
+.lecture-placement form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 8px; margin-block: 8px; }
+.lecture-placement .field { margin: 0; min-width: 0; }
+.lecture-placement button { justify-self: start; }
+.lecture-placement .notice { grid-column: 1 / -1; }
 .field small { color: var(--muted); font-size: .875rem; font-weight: 400; }
 progress { display: block; width: 100%; margin: 12px 0 0; accent-color: var(--burgundy); }
 .manage-list { list-style: none; margin: 0; padding: 0; }

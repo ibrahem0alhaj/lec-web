@@ -234,10 +234,30 @@ test('site routes, account controls and video access enforce their contracts', a
   const withoutCsrf = await get('/api/students', { ...grant([mathematics.id]), headers: { ...json, Cookie: instructor.Cookie } });
   assert.equal(withoutCsrf.status, 403);
 
+  await t.test('only instructors can edit or clear the public pricing introduction', async () => {
+    const readIntroduction = async () => (await (await get('/api/prices')).json()).introduction;
+    const saveIntroduction = (headers, introduction) => get('/api/prices/introduction', {
+      method: 'PUT', headers: { ...headers, ...json }, body: JSON.stringify({ introduction }),
+    });
+    assert.equal(await readIntroduction(), '');
+    const introduction = 'شرح المحاضرات وحلول التمارين.\nملخصات دراسية.';
+    assert.equal((await saveIntroduction({}, introduction)).status, 401);
+    assert.equal((await saveIntroduction(student, introduction)).status, 403);
+    assert.equal((await saveIntroduction({ Cookie: instructor.Cookie }, introduction)).status, 403);
+    assert.equal((await saveIntroduction(instructor, 'أ'.repeat(2001))).status, 400);
+    const saved = await saveIntroduction(instructor, '  ' + introduction.replace('\n', '\r\n') + '  ');
+    assert.equal(saved.status, 200);
+    assert.deepEqual(await saved.json(), { introduction });
+    assert.equal(await readIntroduction(), introduction);
+    assert.equal((await saveIntroduction(instructor, '')).status, 200);
+    assert.equal(await readIntroduction(), '');
+  });
+
   // A minimal MP4 file-type box suffices to exercise the byte-range route.
   const video = Buffer.from('000000186674797069736f6d0000020069736f6d6d703431', 'hex');
-  const uploadLecture = async (subjectId) => {
+  const uploadLecture = async (subjectId, sectionId) => {
     const query = new URLSearchParams({ title: 'محاضرة تجريبية', subjectId, description: 'وصف المحاضرة', durationMinutes: '1' });
+    if (sectionId !== undefined) query.set('sectionId', sectionId);
     const response = await get('/api/lectures?' + query, {
       method: 'POST',
       headers: { ...instructor, 'Content-Type': 'video/mp4' },
@@ -257,6 +277,7 @@ test('site routes, account controls and video access enforce their contracts', a
   assert.equal(lectures.length, 1);
   assert.equal(lectures[0].title, 'محاضرة تجريبية');
   assert.equal(lectures[0].subject, 'رياضيات');
+  assert.equal(lectures[0].sectionId, null);
   assert.equal(lectures[0].description, 'وصف المحاضرة');
   assert.ok(!Object.keys(lectures[0]).some(key => /(?:En|Ar)$/.test(key)));
   const media = '/api/lectures/' + lectures[0].id + '/video';
@@ -399,6 +420,58 @@ test('site routes, account controls and video access enforce their contracts', a
   const setAvailability = (id, active) => get('/api/subjects/' + id, {
     method: 'PATCH', headers: { ...instructor, ...json }, body: JSON.stringify({ active }),
   });
+
+  await t.test('lecture sections stay within their subject and follow student access', async () => {
+    const addSection = (subject, headers, name) => get(`/api/subjects/${subject.id}/sections`, {
+      method: 'POST', headers: { ...headers, ...json }, body: JSON.stringify({ name }),
+    });
+    const sectionName = 'شرح الشابتر الأول';
+    assert.equal((await addSection(mathematics, {}, sectionName)).status, 401);
+    assert.equal((await addSection(mathematics, student, sectionName)).status, 403);
+    assert.equal((await addSection(mathematics, { Cookie: instructor.Cookie }, sectionName)).status, 403);
+    assert.equal((await addSection(mathematics, instructor, '  ')).status, 400);
+    const created = await addSection(mathematics, instructor, ' ' + sectionName + ' ');
+    assert.equal(created.status, 201);
+    const { section } = await created.json();
+    assert.deepEqual(section, { id: section.id, subjectId: mathematics.id, name: sectionName });
+    assert.equal((await addSection(mathematics, instructor, sectionName)).status, 409);
+    const other = await addSection(physics, instructor, sectionName);
+    assert.equal(other.status, 201);
+    const { section: otherSection } = await other.json();
+
+    const wrongSection = new URLSearchParams({ title: 'محاضرة', subjectId: mathematics.id, sectionId: otherSection.id });
+    assert.equal((await get('/api/lectures?' + wrongSection, {
+      method: 'POST', headers: { ...instructor, 'Content-Type': 'video/mp4' }, body: video,
+    })).status, 400);
+    const grouped = await uploadLecture(mathematics.id, section.id);
+    assert.equal(grouped.sectionId, section.id);
+    const list = async headers => (await (await get('/api/lectures', { headers })).json());
+    assert.deepEqual((await list(student)).sections, [section]);
+    assert.deepEqual((await list(instructor)).sections, [section, otherSection]);
+    assert.equal((await list(student)).lectures.find(lecture => lecture.id === grouped.id).sectionId, section.id);
+    assert.equal((await get('/api/students', grant([mathematics.id, physics.id]))).status, 200);
+    assert.equal((await setAvailability(physics.id, false)).status, 200);
+    assert.deepEqual((await list(student)).sections, [section]);
+    assert.equal((await setAvailability(physics.id, true)).status, 200);
+    assert.equal((await get('/api/students', grant([mathematics.id]))).status, 200);
+
+    const path = '/api/lectures/' + grouped.id;
+    const move = (data) => get(path, {
+      method: 'PATCH', headers: { ...instructor, ...json }, body: JSON.stringify(data),
+    });
+    assert.equal((await move({ subjectId: physics.id, sectionId: section.id })).status, 400);
+    assert.equal((await (await move({ subjectId: mathematics.id })).json()).lecture.sectionId, section.id);
+    const moved = await move({ subjectId: physics.id });
+    assert.equal(moved.status, 200);
+    assert.equal((await moved.json()).lecture.sectionId, null);
+    assert.equal((await get(path + '/video', { headers: student })).status, 404);
+    assert.equal((await move({ subjectId: mathematics.id, sectionId: section.id })).status, 200);
+    const cleared = await move({ subjectId: mathematics.id, sectionId: null });
+    assert.equal((await cleared.json()).lecture.sectionId, null);
+    assert.equal((await get(path + '/video', { headers: { ...student, Range: 'bytes=4-7' } })).status, 206);
+    assert.equal((await get(path, { method: 'DELETE', headers: instructor })).status, 204);
+  });
+
   assert.equal((await get('/api/students', grant([mathematics.id, physics.id]))).status, 200);
   assert.equal((await get(unassignedMedia, { headers: student })).status, 200);
   assert.equal((await setAvailability(physics.id, false)).status, 200);
