@@ -158,6 +158,32 @@ textarea { resize: vertical; min-height: 96px; }
 .notice.success { color: var(--burgundy); }
 .workspace { max-width: 1432px; margin-inline: auto; padding: clamp(20px, 4vw, 44px) var(--gutter) 56px; }
 .workspace h2 { margin: 0 0 16px; font-size: clamp(1.375rem, 3vw, 1.875rem); line-height: 1.35; }
+.home-page { width: 100%; max-width: 1320px; }
+.home-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  overflow: clip;
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  background: var(--white);
+  box-shadow: var(--surface-shadow);
+}
+.home-copy { align-self: center; padding: clamp(22px, 4.4vw, 68px); }
+.home-copy h1 { font-size: clamp(2rem, 4.2vw, 3.6rem); color: var(--burgundy-dark); }
+.home-copy p { margin: 14px 0 22px; max-width: 36ch; font-size: clamp(1rem, 1.8vw, 1.2rem); color: var(--muted); }
+.home-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.home-actions a { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.home-artwork { display: block; width: 100%; height: 100%; min-height: 340px; object-fit: cover; }
+.home-study { margin-block-start: clamp(24px, 5vw, 50px); }
+.home-study h2 { color: var(--burgundy-dark); }
+.home-study-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.home-study-list li { padding: clamp(14px, 2vw, 22px); border: 1px solid var(--line); border-radius: 14px; background: var(--white); }
+.home-study-list h3 { margin: 0 0 5px; color: var(--burgundy-dark); font-size: 1.05rem; }
+.home-study-list p { margin: 0; color: var(--muted); }
+@media (max-width: 690px) {
+  .home-hero { grid-template-columns: minmax(0, 1fr); }
+  .home-artwork { height: auto; min-height: 0; aspect-ratio: 16 / 9; }
+}
 .page-banner {
   margin-block-end: clamp(18px, 3vw, 32px);
   padding: clamp(22px, 4vw, 45px);
@@ -259,7 +285,7 @@ textarea { resize: vertical; min-height: 96px; }
 .list-panel .empty { margin-block-end: 0; }
 .price-fields { margin: 0 0 16px; padding: 12px; min-width: 0; border: 1px solid var(--line); border-radius: 6px; }
 .price-fields .field:last-child { margin-bottom: 0; }
-.pricing-page { max-width: 1120px; }
+.pricing-page { width: 100%; max-width: 1120px; }
 .pricing-heading p { color: var(--soft); margin: 6px 0 0; }
 .pricing-introduction { margin-block-end: 18px; }
 .pricing-introduction p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

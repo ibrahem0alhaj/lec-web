@@ -70,7 +70,6 @@ const translations = {
   aboutSite: 'نبذة عن الموقع', introductionHint: 'يظهر هذا النص للزوار في صفحة سعر الاشتراك.',
   introductionSaved: 'تم حفظ النبذة.', saveIntroduction: 'حفظ النبذة',
   secondMidterm: 'الاختبار النصفي الثاني', final: 'الاختبار النهائي',
-  noPrices: 'لم تُنشر أسعار الاشتراكات بعد.',
   editPrices: 'تعديل الأسعار', savePrices: 'حفظ الأسعار', pricesSaved: 'تم حفظ الأسعار.',
   pricesMissing: 'الأسعار غير مضافة', pricesCurrency: 'الأسعار بالريال السعودي',
   invalidPrice: 'أدخل الأسعار الثلاثة بالريال السعودي وبحد أقصى منزلتين عشريتين.',
@@ -171,9 +170,7 @@ const state = {
 }
 
 const main = document.querySelector('#main')
-const onPricingPage = /^\/prices\/?$/.test(location.pathname)
 const siteHeader = document.querySelector('.site-header')
-const studentLink = document.querySelector('#student-link')
 const signOut = document.querySelector('#sign-out')
 
 function t(key, values = {}) {
@@ -226,9 +223,8 @@ function errorText(error) {
 
 function renderShell() {
   const signedIn = Boolean(state.session?.user)
-  siteHeader.hidden = !signedIn && !onPricingPage
+  siteHeader.hidden = !signedIn
   signOut.hidden = !signedIn
-  studentLink.hidden = !onPricingPage
 }
 
 function authTemplate() {
@@ -794,9 +790,6 @@ function adminStudents() {
 }
 
 const priceOptions = ['firstMidterm', 'secondMidterm', 'final']
-const sarPrice = new Intl.NumberFormat('ar-SA', {
-  style: 'currency', currency: 'SAR', minimumFractionDigits: 0, maximumFractionDigits: 2
-})
 
 function priceFields(prices) {
   return `<fieldset class="price-fields">
@@ -806,26 +799,6 @@ function priceFields(prices) {
         pattern="[0-9٠-٩۰-۹]{1,14}([.٫][0-9٠-٩۰-۹]{1,2})?" required>
     </label>`).join('')}
   </fieldset>`
-}
-
-function pricingTemplate(subjects, introduction) {
-  return `<div class="workspace pricing-page">
-    <header class="pricing-heading page-banner">
-      <h1>${word('pricing')}</h1>
-      <p>${word('pricesCurrency')}</p>
-    </header>
-    ${introduction ? `<section class="panel pricing-introduction" aria-labelledby="pricing-introduction-heading">
-      <h2 id="pricing-introduction-heading">${word('aboutSite')}</h2>
-      <p dir="auto">${escapeHTML(introduction)}</p>
-    </section>` : ''}
-    ${subjects.length ? `<div class="pricing-grid">${subjects.map(subject => `
-      <article class="price-card">
-        <h2 dir="auto">${escapeHTML(subject.name)}</h2>
-        <dl>${priceOptions.map(option => `<div>
-          <dt>${word(option)}</dt><dd>${escapeHTML(sarPrice.format(subject.prices[option] / 100))}</dd>
-        </div>`).join('')}</dl>
-      </article>`).join('')}</div>` : `<p class="empty">${word('noPrices')}</p>`}
-  </div>`
 }
 
 function adminSubjects() {
@@ -1214,12 +1187,6 @@ async function initialize(signedInSession) {
   renderShell()
   main.innerHTML = `<div class="workspace"><p role="status">${word('loading')}</p></div>`
   try {
-    if (onPricingPage) {
-      const { subjects, introduction } = await request('/api/prices')
-      document.title = t('pricing') + ' | إشراقة فهم'
-      main.innerHTML = pricingTemplate(subjects, introduction)
-      return
-    }
     const session = signedInSession ?? await request('/api/session')
     state.session = sessionMatchesPage(session.user) ? session : null
     await loadData({ alerts: true })

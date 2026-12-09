@@ -35,6 +35,7 @@ test('site routes, account controls and video access enforce their contracts', a
   const ownerPath = '/control-' + 'a'.repeat(48);
   const ownerPassword = 'testing-owner-password';
   const adminPassword = 'test-instructor-password';
+  const publicOrigin = 'https://lectures.example.test';
   const server = spawn(process.execPath, ['server.mjs'], {
     cwd: new URL('../', import.meta.url),
     env: {
@@ -42,7 +43,7 @@ test('site routes, account controls and video access enforce their contracts', a
       HOST: '127.0.0.1',
       PORT: String(port),
       DATA_DIR: mediaDirectory,
-      PUBLIC_ORIGIN: '',
+      PUBLIC_ORIGIN: publicOrigin,
       COOKIE_SECURE: '0',
       TRUSTED_PROXY_IPS: '127.0.0.1',
       ADMIN_USERNAME: adminUsername,
@@ -97,6 +98,47 @@ test('site routes, account controls and video access enforce their contracts', a
     assert.match(response.headers.get('cache-control'), /no-store/);
     await response.arrayBuffer();
   }
+
+  await t.test('search crawlers receive the public pages and canonical sitemap', async () => {
+    const home = await get('/', { headers: { 'X-Forwarded-Host': 'other.example.test' } });
+    assert.equal(home.status, 200);
+    assert.equal(home.headers.get('x-robots-tag'), null);
+    const html = await home.text();
+    assert.match(html, /<html lang="ar" dir="rtl">/);
+    assert.match(html, /<title>إشراقة فهم \| شرح المحاضرات الجامعية وحلول التمارين<\/title>/);
+    assert.match(html, /<h1>شرح المحاضرات الجامعية بالعربية<\/h1>/);
+    assert.ok(html.includes(`<link rel="canonical" href="${publicOrigin}/">`));
+    assert.ok(html.includes('href="/prices"') && html.includes('href="/student"'));
+    assert.ok(!html.includes('other.example.test'));
+    const head = await get('/', { method: 'HEAD' });
+    assert.equal(head.headers.get('content-length'), String(Buffer.byteLength(html)));
+    assert.equal(await head.text(), '');
+
+    const pricesPage = await get('/prices/');
+    assert.equal(pricesPage.status, 200);
+    assert.equal(pricesPage.headers.get('x-robots-tag'), null);
+    const pricesHtml = await pricesPage.text();
+    assert.ok(pricesHtml.includes(`<link rel="canonical" href="${publicOrigin}/prices">`));
+    assert.match(pricesHtml, /<title>سعر الاشتراك \| إشراقة فهم<\/title>/);
+    assert.match(pricesHtml, /لم تُنشر أسعار الاشتراكات بعد/);
+
+    const robots = await get('/robots.txt');
+    assert.match(robots.headers.get('content-type'), /^text\/plain/);
+    assert.equal(await robots.text(), `User-agent: *\nDisallow:\nSitemap: ${publicOrigin}/sitemap.xml\n`);
+    const sitemap = await get('/sitemap.xml');
+    assert.equal(sitemap.status, 200);
+    assert.match(sitemap.headers.get('content-type'), /^application\/xml/);
+    const urls = [...(await sitemap.text()).matchAll(/<loc>(.*?)<\/loc>/g)].map(match => match[1]);
+    assert.deepEqual(urls, [publicOrigin + '/', publicOrigin + '/prices']);
+
+    for (const path of ['/student', '/admin', '/instructor', '/dashboard', '/login', '/index.html', ownerPath]) {
+      const response = await get(path);
+      assert.equal(response.status, 200, path);
+      assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow', path);
+    }
+    assert.equal((await get('/api/prices')).headers.get('x-robots-tag'), 'noindex');
+    assert.equal((await get('/views/home.html')).status, 404);
+  });
 
   for (const path of dailyArtworkPaths) {
     const asset = await get(path, { method: 'HEAD' });
@@ -240,7 +282,7 @@ test('site routes, account controls and video access enforce their contracts', a
       method: 'PUT', headers: { ...headers, ...json }, body: JSON.stringify({ introduction }),
     });
     assert.equal(await readIntroduction(), '');
-    const introduction = 'شرح المحاضرات وحلول التمارين.\nملخصات دراسية.';
+    const introduction = 'شرح المحاضرات وحلول التمارين.\nملخصات دراسية. <em>نص</em>';
     assert.equal((await saveIntroduction({}, introduction)).status, 401);
     assert.equal((await saveIntroduction(student, introduction)).status, 403);
     assert.equal((await saveIntroduction({ Cookie: instructor.Cookie }, introduction)).status, 403);
@@ -249,8 +291,14 @@ test('site routes, account controls and video access enforce their contracts', a
     assert.equal(saved.status, 200);
     assert.deepEqual(await saved.json(), { introduction });
     assert.equal(await readIntroduction(), introduction);
+    const pricesHtml = await (await get('/prices')).text();
+    assert.match(pricesHtml, /<h2 id="pricing-introduction-heading">نبذة عن الموقع<\/h2>/);
+    assert.match(pricesHtml, /ملخصات دراسية\. &lt;em&gt;نص&lt;\/em&gt;/);
+    assert.match(pricesHtml, /<h2 dir="auto">رياضيات<\/h2>/);
+    assert.doesNotMatch(pricesHtml, /<em>نص<\/em>/);
     assert.equal((await saveIntroduction(instructor, '')).status, 200);
     assert.equal(await readIntroduction(), '');
+    assert.doesNotMatch(await (await get('/prices')).text(), /pricing-introduction-heading/);
   });
 
   // A minimal MP4 file-type box suffices to exercise the byte-range route.
@@ -476,6 +524,7 @@ test('site routes, account controls and video access enforce their contracts', a
   assert.equal((await get(unassignedMedia, { headers: student })).status, 200);
   assert.equal((await setAvailability(physics.id, false)).status, 200);
   assert.ok(!(await publicPrices()).some(subject => subject.name === 'فيزياء'));
+  assert.doesNotMatch(await (await get('/prices')).text(), /فيزياء/);
   assert.equal((await get(unassignedMedia, { headers: student })).status, 404);
   const visible = await (await get('/api/lectures', { headers: student })).json();
   assert.deepEqual(visible.lectures.map(lecture => lecture.subjectId), [mathematics.id]);

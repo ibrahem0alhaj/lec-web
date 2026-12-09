@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
-import { createReadStream, mkdirSync, realpathSync } from 'node:fs';
+import { createReadStream, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { open, realpath, rename, stat, statfs, unlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
@@ -20,6 +20,7 @@ const mediaDir = resolve(dataDir, 'media');
 const publicDir = resolve(root, 'public');
 const publicRoot = realpathSync(publicDir);
 const origin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN).origin : null;
+const publicSiteOrigin = /^https?:\/\//.test(origin ?? '') ? origin : null;
 const secureCookie = process.env.COOKIE_SECURE === '1' || origin?.startsWith('https://');
 const ownerLoginPath = process.env.OWNER_LOGIN_PATH || '';
 if (ownerLoginPath && !/^\/control-[a-f0-9]{48}$/.test(ownerLoginPath)) {
@@ -677,6 +678,13 @@ function publicSubject(row) {
 
 function priceAmounts(row) {
   return { firstMidterm: row.first_midterm, secondMidterm: row.second_midterm, final: row.final };
+}
+
+function publicPricing() {
+  return {
+    introduction: pricingIntroduction.read.get()?.body ?? '',
+    subjects: subjects.publishedPrices.all().map(row => ({ name: row.name, prices: priceAmounts(row) })),
+  };
 }
 
 function readPrices(prices) {
@@ -1391,16 +1399,70 @@ async function manageInstructors(req, res) {
   res.writeHead(204).end();
 }
 
+const homeView = readFileSync(resolve(root, 'views/home.html'), 'utf8');
+const pricesView = readFileSync(resolve(root, 'views/prices.html'), 'utf8');
+const publicPriceLabels = {
+  firstMidterm: 'الاختبار النصفي الأول', secondMidterm: 'الاختبار النصفي الثاني', final: 'الاختبار النهائي',
+};
+const sarPrice = new Intl.NumberFormat('ar-SA', {
+  style: 'currency', currency: 'SAR', minimumFractionDigits: 0, maximumFractionDigits: 2,
+});
+
+function escapeMarkup(value) {
+  return value.replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character]);
+}
+
+function renderPricingContent() {
+  const { introduction, subjects } = publicPricing();
+  const about = introduction ? `<section class="panel pricing-introduction" aria-labelledby="pricing-introduction-heading">
+    <h2 id="pricing-introduction-heading">نبذة عن الموقع</h2>
+    <p dir="auto">${escapeMarkup(introduction)}</p>
+  </section>` : '';
+  if (!subjects.length) return about + '<p class="empty">لم تُنشر أسعار الاشتراكات بعد.</p>';
+  const cards = subjects.map(({ name, prices }) => `<article class="price-card">
+    <h2 dir="auto">${escapeMarkup(name)}</h2>
+    <dl>${Object.entries(publicPriceLabels).map(([key, label]) => `<div>
+      <dt>${label}</dt><dd>${escapeMarkup(sarPrice.format(prices[key] / 100))}</dd>
+    </div>`).join('')}</dl>
+  </article>`);
+  return about + `<div class="pricing-grid">${cards.join('')}</div>`;
+}
+
+function withCanonical(view, path) {
+  const link = publicSiteOrigin ? `<link rel="canonical" href="${escapeMarkup(publicSiteOrigin + path)}">` : '';
+  return view.replace('<!-- canonical -->', () => link);
+}
+
+function sendDocument(req, res, type, body) {
+  res.writeHead(200, { 'Content-Type': type, 'Content-Length': Buffer.byteLength(body) });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
 async function servePublic(req, res, pathname) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'طريقة الطلب غير مسموح بها.');
+  }
+  if (pathname === '/') return sendDocument(req, res, publicTypes['.html'], withCanonical(homeView, '/'));
+  if (pathname === '/prices' || pathname === '/prices/') {
+    const view = withCanonical(pricesView, '/prices').replace('<!-- pricing-content -->', renderPricingContent);
+    return sendDocument(req, res, publicTypes['.html'], view);
+  }
+  if (pathname === '/robots.txt') {
+    const sitemap = publicSiteOrigin ? `Sitemap: ${publicSiteOrigin}/sitemap.xml\n` : '';
+    return sendDocument(req, res, 'text/plain; charset=utf-8', 'User-agent: *\nDisallow:\n' + sitemap);
+  }
+  if (pathname === '/sitemap.xml' && publicSiteOrigin) {
+    const urls = ['/', '/prices'].map(path => `  <url><loc>${escapeMarkup(publicSiteOrigin + path)}</loc></url>`);
+    const sitemap = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">', ...urls, '</urlset>', ''].join('\n');
+    return sendDocument(req, res, 'application/xml; charset=utf-8', sitemap);
   }
   if (pathname === '/artwork/today.webp' || pathname === '/lecture-hall.webp') {
     pathname = dailyArtworkPath();
   }
   const ownerPage = ownerLoginPath && (pathname === ownerLoginPath || pathname === ownerLoginPath + '/');
-  if (ownerPage) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-  const entry = ownerPage || /^\/(?:student\/?|admin\/?|instructor\/?|prices\/?|login\/?|dashboard\/?)?$/.test(pathname);
+  const entry = ownerPage || /^\/(?:student|admin|instructor|login|dashboard)\/?$/.test(pathname);
   let target;
   try {
     target = resolve(publicDir, entry ? 'index.html' : '.' + decodeURIComponent(pathname));
@@ -1422,6 +1484,7 @@ async function servePublic(req, res, pathname) {
     if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
   }
   if (!file?.isFile()) throw new HttpError(404, 'NOT_FOUND', 'لم يُعثر على الصفحة.');
+  if (mime === publicTypes['.html']) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   if (cacheableAssets.has(pathname)) {
     const version = '"' + [file.size, file.mtimeNs, file.ctimeNs].map(value => value.toString(36)).join('-') + '"';
     const etag = 'W/' + version;
@@ -1449,13 +1512,11 @@ async function route(req, res) {
     return signIn(req, res, true);
   }
   if (!pathname.startsWith('/api/')) return servePublic(req, res, pathname);
+  res.setHeader('X-Robots-Tag', 'noindex');
   if (method === 'POST' && pathname === '/api/login') return signIn(req, res);
 
   if (method === 'GET' && pathname === '/api/prices') {
-    return json(res, 200, {
-      introduction: pricingIntroduction.read.get()?.body ?? '',
-      subjects: subjects.publishedPrices.all().map(row => ({ name: row.name, prices: priceAmounts(row) })),
-    });
+    return json(res, 200, publicPricing());
   }
 
   const session = getSession(req);
